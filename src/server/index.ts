@@ -1,99 +1,190 @@
-import Fastify, { type FastifyInstance } from 'fastify'
-import cors from '@fastify/cors'
-import fastifyStatic from '@fastify/static'
-import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import path from 'node:path'
+import Fastify, { type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
+import fastifyStatic from "@fastify/static";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 
-const projectRoot = process.cwd()
-const configPath = path.join(projectRoot, 'data', 'config.json')
-const webDistPath = path.join(projectRoot, 'dist', 'web')
-const LOCAL_HOST = 'localhost'
-const DOCKER_HOST = 'host.docker.internal'
-const OPENAI_API_BASE_PATH = '/v1'
-const CHAT_PATH = '/v1/chat/completions'
-const MODEL_PATH = '/model'
-const OPENAI_MODELS_PATH = '/v1/models'
-const WEB_PORT = 5000
-const MOCK_PORTS = [5001, 5002, 5003] as const
-const ALLOWED_STATUS = [200, 429, 403, 401, 500, 503, 504] as const
+const projectRoot = process.cwd();
+const configPath = path.join(projectRoot, "data", "config.json");
+const webDistPath = path.join(projectRoot, "dist", "web");
+const LOCAL_HOST = "localhost";
+const DOCKER_HOST = "host.docker.internal";
+const OPENAI_API_BASE_PATH = "/v1";
+const CHAT_PATH = "/v1/chat/completions";
+const MODEL_PATH = "/model";
+const OPENAI_MODELS_PATH = "/v1/models";
+const WEB_PORT = 5000;
+const DEFAULT_PORTS = [5001, 5002, 5003] as const;
 
-type MockPort = (typeof MOCK_PORTS)[number]
-type MockStatus = (typeof ALLOWED_STATUS)[number]
-type PortConfig = { port: MockPort; status: MockStatus }
-type AppConfig = { apiKey: string; ports: Record<string, PortConfig> }
+/* ===== 返回模式定义 ===== */
+
+type ReturnMode =
+  | "success"
+  | "empty"
+  | "rate_limit"
+  | "forbidden"
+  | "unauthorized"
+  | "server_error"
+  | "unavailable"
+  | "timeout";
+
+const RETURN_MODES: Array<{ mode: ReturnMode; status: number; label: string }> =
+  [
+    { mode: "success", status: 200, label: "200 - 成功" },
+    { mode: "empty", status: 200, label: "200 - 空回(null)" },
+    { mode: "rate_limit", status: 429, label: "429 - 限流" },
+    { mode: "forbidden", status: 403, label: "403 - 拒绝" },
+    { mode: "unauthorized", status: 401, label: "401 - 鉴权失败" },
+    { mode: "server_error", status: 500, label: "500 - 服务错误" },
+    { mode: "unavailable", status: 503, label: "503 - 不可用" },
+    { mode: "timeout", status: 504, label: "504 - 超时" },
+  ];
+
+const STATUS_TO_MODE: Record<number, ReturnMode> = {
+  200: "success",
+  429: "rate_limit",
+  403: "forbidden",
+  401: "unauthorized",
+  500: "server_error",
+  503: "unavailable",
+  504: "timeout",
+};
+
+function modeToStatus(mode: ReturnMode): number {
+  const entry = RETURN_MODES.find((m) => m.mode === mode);
+  return entry ? entry.status : 200;
+}
+
+/* ===== 类型定义 ===== */
+
+type PortConfig = { port: number; mode: ReturnMode };
+type AppConfig = { apiKey: string; ports: PortConfig[] };
 
 type RuntimeState = {
-  config: AppConfig
-  updatedAt: string
-}
+  config: AppConfig;
+  updatedAt: string;
+};
 
 const defaultConfig: AppConfig = {
-  apiKey: 'sk-mock-local-test',
-  ports: Object.fromEntries(MOCK_PORTS.map((port) => [String(port), { port, status: 200 }])) as Record<string, PortConfig>,
-}
+  apiKey: "sk-mock-local-test",
+  ports: DEFAULT_PORTS.map((port) => ({ port, mode: "success" as ReturnMode })),
+};
 
 const state: RuntimeState = {
   config: structuredClone(defaultConfig),
   updatedAt: new Date().toISOString(),
-}
+};
+
+/* ===== 工具函数 ===== */
 
 function now() {
-  const date = new Date()
+  const date = new Date();
   return {
     iso: date.toISOString(),
-    local: date.toLocaleString('zh-CN', { hour12: false }),
+    local: date.toLocaleString("zh-CN", { hour12: false }),
     unixMs: date.getTime(),
-  }
+  };
 }
 
-function modelName(port: MockPort) {
-  return `GPT${port}`
+function modelName(port: number) {
+  return `GPT${port}`;
 }
 
-function endpointUrl(host: string, port: MockPort, routePath: string) {
-  return `http://${host}:${port}${routePath}`
+function endpointUrl(host: string, port: number, routePath: string) {
+  return `http://${host}:${port}${routePath}`;
 }
 
-function endpointSet(host: string, port: MockPort) {
+function endpointSet(host: string, port: number) {
   return {
     baseUrl: endpointUrl(host, port, OPENAI_API_BASE_PATH),
     chatUrl: endpointUrl(host, port, CHAT_PATH),
     modelUrl: endpointUrl(host, port, MODEL_PATH),
     openaiModelsUrl: endpointUrl(host, port, OPENAI_MODELS_PATH),
-  }
+  };
 }
+
+function isValidMode(value: unknown): value is ReturnMode {
+  return (
+    typeof value === "string" && RETURN_MODES.some((m) => m.mode === value)
+  );
+}
+
+/* ===== 配置兼容迁移 ===== */
 
 function normalizeConfig(input: Partial<AppConfig> | undefined): AppConfig {
-  const next = structuredClone(defaultConfig)
-  if (typeof input?.apiKey === 'string' && input.apiKey.trim()) {
-    next.apiKey = input.apiKey.trim()
+  const next = structuredClone(defaultConfig);
+
+  if (typeof input?.apiKey === "string" && input.apiKey.trim()) {
+    next.apiKey = input.apiKey.trim();
   }
-  for (const port of MOCK_PORTS) {
-    const rawStatus = input?.ports?.[String(port)]?.status
-    if (ALLOWED_STATUS.includes(rawStatus as MockStatus)) {
-      next.ports[String(port)] = { port, status: rawStatus as MockStatus }
+
+  const ports = input?.ports as unknown;
+
+  if (Array.isArray(ports)) {
+    const rawPorts = ports as Array<{
+      port?: number;
+      mode?: string;
+      status?: number;
+    }>;
+    next.ports = rawPorts
+      .filter(
+        (p) =>
+          typeof p?.port === "number" &&
+          (isValidMode(p.mode) || typeof p.status === "number")
+      )
+      .map((p) => {
+        if (isValidMode(p.mode)) {
+          return { port: p.port as number, mode: p.mode };
+        }
+        const mapped = STATUS_TO_MODE[p.status as number];
+        return {
+          port: p.port as number,
+          mode: mapped ?? ("success" as ReturnMode),
+        };
+      });
+  } else if (ports && typeof ports === "object") {
+    const oldPorts = ports as Record<
+      string,
+      { port: number; status?: number; mode?: string }
+    >;
+    const mapped = Object.values(oldPorts)
+      .filter((p) => p && typeof p.port === "number")
+      .map((p) => {
+        if (isValidMode(p.mode)) {
+          return { port: p.port, mode: p.mode };
+        }
+        const mode = STATUS_TO_MODE[p.status as number] ?? "success";
+        return { port: p.port, mode: mode as ReturnMode };
+      });
+    if (mapped.length > 0) {
+      next.ports = mapped;
     }
   }
-  return next
+
+  return next;
 }
 
+/* ===== 配置读写 ===== */
+
 async function loadConfig() {
-  await mkdir(path.dirname(configPath), { recursive: true })
+  await mkdir(path.dirname(configPath), { recursive: true });
   if (!existsSync(configPath)) {
-    await saveConfig(defaultConfig)
-    return
+    await saveConfig(defaultConfig);
+    return;
   }
-  const raw = await readFile(configPath, 'utf8')
-  state.config = normalizeConfig(JSON.parse(raw) as Partial<AppConfig>)
-  state.updatedAt = new Date().toISOString()
+  const raw = await readFile(configPath, "utf8");
+  state.config = normalizeConfig(JSON.parse(raw) as Partial<AppConfig>);
+  state.updatedAt = new Date().toISOString();
 }
 
 async function saveConfig(config: AppConfig) {
-  state.config = normalizeConfig(config)
-  state.updatedAt = new Date().toISOString()
-  await writeFile(configPath, JSON.stringify(state.config, null, 2), 'utf8')
+  state.config = normalizeConfig(config);
+  state.updatedAt = new Date().toISOString();
+  await writeFile(configPath, JSON.stringify(state.config, null, 2), "utf8");
 }
+
+/* ===== 配置视图 ===== */
 
 function configView() {
   return {
@@ -104,47 +195,52 @@ function configView() {
     openaiModelsPath: OPENAI_MODELS_PATH,
     openaiApiBasePath: OPENAI_API_BASE_PATH,
     webPort: WEB_PORT,
-    ports: MOCK_PORTS.map((port) => ({
-      port,
-      status: state.config.ports[String(port)].status,
-      modelName: modelName(port),
-      chatUrl: endpointUrl(LOCAL_HOST, port, CHAT_PATH),
-      modelUrl: endpointUrl(LOCAL_HOST, port, MODEL_PATH),
-      openaiModelsUrl: endpointUrl(LOCAL_HOST, port, OPENAI_MODELS_PATH),
-      local: endpointSet(LOCAL_HOST, port),
-      docker: endpointSet(DOCKER_HOST, port),
+    ports: state.config.ports.map((p) => ({
+      port: p.port,
+      mode: p.mode,
+      status: modeToStatus(p.mode),
+      modelName: modelName(p.port),
+      chatUrl: endpointUrl(LOCAL_HOST, p.port, CHAT_PATH),
+      modelUrl: endpointUrl(LOCAL_HOST, p.port, MODEL_PATH),
+      openaiModelsUrl: endpointUrl(LOCAL_HOST, p.port, OPENAI_MODELS_PATH),
+      local: endpointSet(LOCAL_HOST, p.port),
+      docker: endpointSet(DOCKER_HOST, p.port),
     })),
-    allowedStatus: ALLOWED_STATUS,
-  }
+    returnModes: RETURN_MODES,
+  };
 }
+
+/* ===== 鉴权 ===== */
 
 function authOk(header: string | undefined) {
-  return header === `Bearer ${state.config.apiKey}`
+  return header === `Bearer ${state.config.apiKey}`;
 }
 
-function errorMessage(status: MockStatus) {
-  const messages: Record<Exclude<MockStatus, 200>, string> = {
-    429: 'Rate limit reached for mock endpoint.',
-    403: 'The mock endpoint refused this request.',
-    401: 'Missing or invalid mock API key.',
-    500: 'Mock internal server error.',
-    503: 'Mock service temporarily unavailable.',
-    504: 'Mock upstream timeout.',
-  }
-  return messages[status as Exclude<MockStatus, 200>]
+/* ===== 响应载荷 ===== */
+
+function errorMessage(mode: ReturnMode): string {
+  const messages: Record<Exclude<ReturnMode, "success" | "empty">, string> = {
+    rate_limit: "Rate limit reached for mock endpoint.",
+    forbidden: "The mock endpoint refused this request.",
+    unauthorized: "Missing or invalid mock API key.",
+    server_error: "Mock internal server error.",
+    unavailable: "Mock service temporarily unavailable.",
+    timeout: "Mock upstream timeout.",
+  };
+  return messages[mode as Exclude<ReturnMode, "success" | "empty">];
 }
 
-function successPayload(port: MockPort, requestId: string) {
-  const time = now()
+function successPayload(port: number, requestId: string) {
+  const time = now();
   return {
     id: `chatcmpl_mock_${port}_${time.unixMs}`,
-    object: 'chat.completion',
+    object: "chat.completion",
     created: Math.floor(time.unixMs / 1000),
     model: modelName(port),
     system_time: time,
     mock: {
       port,
-      status: 200,
+      mode: "success",
       path: CHAT_PATH,
       request_id: requestId,
     },
@@ -152,10 +248,10 @@ function successPayload(port: MockPort, requestId: string) {
       {
         index: 0,
         message: {
-          role: 'assistant',
+          role: "assistant",
           content: `mock success from port ${port} at ${time.local}`,
         },
-        finish_reason: 'stop',
+        finish_reason: "stop",
       },
     ],
     usage: {
@@ -163,19 +259,23 @@ function successPayload(port: MockPort, requestId: string) {
       completion_tokens: 1,
       total_tokens: 2,
     },
-  }
+  };
 }
 
-function modelListPayload(port: MockPort, requestId: string, requestPath: string) {
-  const time = now()
+function modelListPayload(
+  port: number,
+  requestId: string,
+  requestPath: string
+) {
+  const time = now();
   return {
-    object: 'list',
+    object: "list",
     data: [
       {
         id: modelName(port),
-        object: 'model',
+        object: "model",
         created: Math.floor(time.unixMs / 1000),
-        owned_by: 'mock-api-response-tool',
+        owned_by: "mock-api-response-tool",
       },
     ],
     system_time: time,
@@ -186,143 +286,230 @@ function modelListPayload(port: MockPort, requestId: string, requestPath: string
       openai_compatible_path: OPENAI_MODELS_PATH,
       request_id: requestId,
     },
-  }
+  };
 }
 
-function errorPayload(port: MockPort, status: MockStatus, requestId: string, requestPath = CHAT_PATH) {
-  const time = now()
+function errorPayload(
+  port: number,
+  mode: ReturnMode,
+  requestId: string,
+  requestPath = CHAT_PATH
+) {
+  const time = now();
+  const status = modeToStatus(mode);
   return {
     error: {
-      message: errorMessage(status),
-      type: 'mock_error',
+      message: errorMessage(mode),
+      type: "mock_error",
       code: String(status),
     },
     system_time: time,
     mock: {
       port,
+      mode,
       status,
       path: requestPath,
       request_id: requestId,
     },
-  }
+  };
 }
 
 function createRequestId() {
-  return `mock-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return `mock-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-async function registerMockRoutes(app: FastifyInstance, port: MockPort) {
-  await app.register(cors, { origin: true })
+function getPortMode(port: number): ReturnMode | undefined {
+  return state.config.ports.find((p) => p.port === port)?.mode;
+}
 
-  app.get('/health', async () => ({
-    ok: true,
-    port,
-    status: state.config.ports[String(port)].status,
-    model: modelName(port),
-    time: now(),
-  }))
+/* ===== 模拟路由注册 ===== */
 
-  async function handleModels(request: { headers: { authorization?: string } }, reply: { header: (name: string, value: string) => void; code: (statusCode: number) => { send: (payload: unknown) => unknown }; send: (payload: unknown) => unknown }, requestPath: string) {
-    const requestId = createRequestId()
-    reply.header('x-request-id', requestId)
-    reply.header('x-mock-port', String(port))
-    reply.header('x-mock-model', modelName(port))
+async function registerMockRoutes(app: FastifyInstance, port: number) {
+  await app.register(cors, { origin: true });
+
+  app.get("/health", async () => {
+    const mode = getPortMode(port) ?? "success";
+    return {
+      ok: true,
+      port,
+      mode,
+      status: modeToStatus(mode),
+      model: modelName(port),
+      time: now(),
+    };
+  });
+
+  async function handleModels(
+    request: { headers: { authorization?: string } },
+    reply: {
+      header: (name: string, value: string) => void;
+      code: (statusCode: number) => { send: (payload: unknown) => unknown };
+      send: (payload: unknown) => unknown;
+    },
+    requestPath: string
+  ) {
+    const requestId = createRequestId();
+    reply.header("x-request-id", requestId);
+    reply.header("x-mock-port", String(port));
+    reply.header("x-mock-model", modelName(port));
 
     if (!authOk(request.headers.authorization)) {
-      return reply.code(401).send(errorPayload(port, 401, requestId, requestPath))
+      return reply
+        .code(401)
+        .send(errorPayload(port, "unauthorized", requestId, requestPath));
     }
 
-    return reply.send(modelListPayload(port, requestId, requestPath))
+    return reply.send(modelListPayload(port, requestId, requestPath));
   }
 
-  app.get(MODEL_PATH, (request, reply) => handleModels(request, reply, MODEL_PATH))
-  app.get(OPENAI_MODELS_PATH, (request, reply) => handleModels(request, reply, OPENAI_MODELS_PATH))
+  app.get(MODEL_PATH, (request, reply) =>
+    handleModels(request, reply, MODEL_PATH)
+  );
+  app.get(OPENAI_MODELS_PATH, (request, reply) =>
+    handleModels(request, reply, OPENAI_MODELS_PATH)
+  );
 
   app.post(CHAT_PATH, async (request, reply) => {
-    const requestId = createRequestId()
-    reply.header('x-request-id', requestId)
-    reply.header('x-mock-port', String(port))
-    reply.header('x-mock-path', CHAT_PATH)
-    reply.header('x-mock-model', modelName(port))
+    const requestId = createRequestId();
+    reply.header("x-request-id", requestId);
+    reply.header("x-mock-port", String(port));
+    reply.header("x-mock-path", CHAT_PATH);
+    reply.header("x-mock-model", modelName(port));
 
     if (!authOk(request.headers.authorization)) {
-      return reply.code(401).send(errorPayload(port, 401, requestId))
+      return reply
+        .code(401)
+        .send(errorPayload(port, "unauthorized", requestId));
     }
 
-    const status = state.config.ports[String(port)].status
-    if (status === 200) {
-      return reply.code(200).send(successPayload(port, requestId))
+    const mode = getPortMode(port) ?? "success";
+
+    /* 空回模式：按 stream 字段决定响应协议 */
+    if (mode === "empty") {
+      const body = request.body as { stream?: boolean } | undefined;
+      const isStream = body?.stream === true;
+      const simulatedHeaders = {
+        "x-simulated-port": String(port),
+        "x-simulated-path": CHAT_PATH,
+        "x-simulated-model": modelName(port),
+      };
+      for (const [k, v] of Object.entries(simulatedHeaders)) {
+        reply.header(k, v);
+      }
+
+      if (isStream) {
+        reply.header("Content-Type", "text/event-stream; charset=utf-8");
+        reply.header("Cache-Control", "no-cache");
+        reply.header("Connection", "keep-alive");
+        reply.raw.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        reply.raw.write("data: null\n\n");
+        reply.raw.write("data: [DONE]\n\n");
+        reply.raw.end();
+        return reply;
+      }
+
+      reply.header("Content-Type", "application/json; charset=utf-8");
+      return reply.code(200).send(null);
     }
-    return reply.code(status).send(errorPayload(port, status, requestId))
-  })
+
+    /* 成功模式 */
+    if (mode === "success") {
+      return reply.code(200).send(successPayload(port, requestId));
+    }
+
+    /* 错误模式 */
+    const status = modeToStatus(mode);
+    return reply.code(status).send(errorPayload(port, mode, requestId));
+  });
 
   app.setNotFoundHandler(async (request, reply) => {
     return reply.code(404).send({
       error: {
         message: `Only POST ${CHAT_PATH}, GET ${MODEL_PATH}, and GET ${OPENAI_MODELS_PATH} are supported in v1.`,
-        type: 'not_found',
-        code: '404',
+        type: "not_found",
+        code: "404",
       },
       system_time: now(),
       mock: { port, path: request.url },
-    })
-  })
+    });
+  });
 }
+
+/* ===== Web 服务器 ===== */
 
 async function createWebServer() {
-  const app = Fastify({ logger: false })
-  await app.register(cors, { origin: true })
+  const app = Fastify({ logger: false });
+  await app.register(cors, { origin: true });
 
-  app.get('/api/config', async () => configView())
-  app.put('/api/config', async (request, reply) => {
-    const body = request.body as Partial<AppConfig>
-    await saveConfig(normalizeConfig(body))
-    return reply.send(configView())
-  })
-  app.get('/api/health', async () => ({ ok: true, time: now(), config: configView() }))
+  app.get("/api/config", async () => configView());
+  app.put("/api/config", async (request, reply) => {
+    const body = request.body as Partial<AppConfig>;
+    await saveConfig(normalizeConfig(body));
+    return reply.send(configView());
+  });
+  app.get("/api/health", async () => ({
+    ok: true,
+    time: now(),
+    config: configView(),
+  }));
 
   if (existsSync(webDistPath)) {
-    await app.register(fastifyStatic, { root: webDistPath })
-    app.setNotFoundHandler(async (_request, reply) => reply.sendFile('index.html'))
+    await app.register(fastifyStatic, { root: webDistPath });
+    app.setNotFoundHandler(async (_request, reply) =>
+      reply.sendFile("index.html")
+    );
   } else {
-    app.get('/', async (_request, reply) => {
-      reply.type('text/html').send('<h1>Mock API Console</h1><p>Please run npm run build first.</p>')
-    })
+    app.get("/", async (_request, reply) => {
+      reply
+        .type("text/html")
+        .send("<h1>模拟接口响应控制台</h1><p>请先执行 npm run build。</p>");
+    });
   }
 
-  return app
+  return app;
 }
 
-async function main() {
-  await loadConfig()
-  const servers: Array<{ port: number; app: FastifyInstance }> = []
+/* ===== 启动 ===== */
 
-  for (const port of MOCK_PORTS) {
-    const app = Fastify({ logger: false })
-    await registerMockRoutes(app, port)
-    await app.listen({ port, host: '0.0.0.0' })
-    servers.push({ port, app })
+async function main() {
+  await loadConfig();
+  const servers: Array<{ port: number; app: FastifyInstance }> = [];
+
+  for (const portConfig of state.config.ports) {
+    const port = portConfig.port;
+    const app = Fastify({ logger: false });
+    await registerMockRoutes(app, port);
+    await app.listen({ port, host: "0.0.0.0" });
+    servers.push({ port, app });
   }
 
-  const web = await createWebServer()
-  await web.listen({ port: WEB_PORT, host: '0.0.0.0' })
-  servers.push({ port: WEB_PORT, app: web })
+  const web = await createWebServer();
+  await web.listen({ port: WEB_PORT, host: "0.0.0.0" });
+  servers.push({ port: WEB_PORT, app: web });
 
-  console.log(`WebUI: http://localhost:${WEB_PORT}`)
-  for (const port of MOCK_PORTS) {
-    console.log(`Mock ${port}: POST http://localhost:${port}${CHAT_PATH}`)
-    console.log(`Model ${port}: GET http://localhost:${port}${MODEL_PATH} (${modelName(port)})`)
+  console.log(`控制台: http://localhost:${WEB_PORT}`);
+  for (const portConfig of state.config.ports) {
+    const port = portConfig.port;
+    console.log(
+      `模拟端口 ${port}: POST http://localhost:${port}${CHAT_PATH} (${modelName(
+        port
+      )}, 模式: ${portConfig.mode})`
+    );
   }
 
   const shutdown = async () => {
-    await Promise.all(servers.map(({ app }) => app.close()))
-    process.exit(0)
-  }
-  process.on('SIGINT', shutdown)
-  process.on('SIGTERM', shutdown)
+    await Promise.all(servers.map(({ app }) => app.close()));
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
 main().catch((error) => {
-  console.error(error)
-  process.exit(1)
-})
+  console.error(error);
+  process.exit(1);
+});

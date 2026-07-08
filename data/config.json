@@ -1,17 +1,17 @@
 {
   "apiKey": "sk-mock-local-test",
-  "ports": {
-    "5001": {
+  "ports": [
+    {
       "port": 5001,
-      "status": 429
+      "mode": "rate_limit"
     },
-    "5002": {
+    {
       "port": 5002,
-      "status": 200
+      "mode": "success"
     },
-    "5003": {
+    {
       "port": 5003,
-      "status": 200
+      "mode": "success"
     }
-  }
+  ]
 }

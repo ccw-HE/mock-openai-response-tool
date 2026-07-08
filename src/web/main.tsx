@@ -1,182 +1,150 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { createRoot } from "react-dom/client";
-import "./styles.css";
+import React, { useEffect, useMemo, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import './styles.css'
 
-type MockStatus = 200 | 429 | 403 | 401 | 500 | 503 | 504;
+type ReturnMode =
+  | 'success'
+  | 'empty'
+  | 'rate_limit'
+  | 'forbidden'
+  | 'unauthorized'
+  | 'server_error'
+  | 'unavailable'
+  | 'timeout'
+
+type ReturnModeMeta = { mode: ReturnMode; status: number; label: string }
+
 type EndpointSet = {
-  baseUrl: string;
-  chatUrl: string;
-  modelUrl: string;
-  openaiModelsUrl: string;
-};
+  baseUrl: string
+  chatUrl: string
+  modelUrl: string
+  openaiModelsUrl: string
+}
 type PortConfig = {
-  port: number;
-  status: MockStatus;
-  modelName: string;
-  chatUrl: string;
-  modelUrl: string;
-  openaiModelsUrl: string;
-  local: EndpointSet;
-  docker: EndpointSet;
-};
+  port: number
+  mode: ReturnMode
+  status: number
+  modelName: string
+  chatUrl: string
+  modelUrl: string
+  openaiModelsUrl: string
+  local: EndpointSet
+  docker: EndpointSet
+}
 type ConfigView = {
-  apiKey: string;
-  updatedAt: string;
-  chatPath: string;
-  modelPath: string;
-  openaiModelsPath: string;
-  openaiApiBasePath: string;
-  webPort: number;
-  ports: PortConfig[];
-  allowedStatus: MockStatus[];
-};
+  apiKey: string
+  updatedAt: string
+  chatPath: string
+  modelPath: string
+  openaiModelsPath: string
+  openaiApiBasePath: string
+  webPort: number
+  ports: PortConfig[]
+  returnModes: ReturnModeMeta[]
+}
 
-const statusMeta: Record<
-  MockStatus,
-  { label: string; tone: string; detail: string }
-> = {
-  200: {
-    label: "成功",
-    tone: "ok",
-    detail: "返回 200 和 OpenAI Chat 风格响应结构，包含当前系统时间。",
-  },
-  429: {
-    label: "限流",
-    tone: "warn",
-    detail: "返回 429，用于测试限流、重试和队列策略。",
-  },
-  403: {
-    label: "拒绝",
-    tone: "bad",
-    detail: "返回 403，用于模拟权限不足或访问被拒绝。",
-  },
-  401: {
-    label: "鉴权失败",
-    tone: "bad",
-    detail: "返回 401，用于模拟密钥缺失或密钥错误。",
-  },
-  500: {
-    label: "服务错误",
-    tone: "bad",
-    detail: "返回 500，用于模拟服务内部异常。",
-  },
-  503: {
-    label: "不可用",
-    tone: "warn",
-    detail: "返回 503，用于模拟服务维护或临时不可用。",
-  },
-  504: {
-    label: "超时",
-    tone: "warn",
-    detail: "返回 504，用于模拟上游响应超时。",
-  },
-};
+const modeMeta: Record<ReturnMode, { label: string; tone: string; detail: string }> = {
+  success: { label: '成功', tone: 'ok', detail: '返回 200 和 OpenAI Chat 风格响应结构，包含当前系统时间。' },
+  empty: { label: '空回', tone: 'neutral', detail: '返回 200，非流式返回 JSON null，流式返回 SSE data: null 和 data: [DONE]。用于测试客户端空响应处理。' },
+  rate_limit: { label: '限流', tone: 'warn', detail: '返回 429，用于测试限流、重试和队列策略。' },
+  forbidden: { label: '拒绝', tone: 'bad', detail: '返回 403，用于模拟权限不足或访问被拒绝。' },
+  unauthorized: { label: '鉴权失败', tone: 'bad', detail: '返回 401，用于模拟密钥缺失或密钥错误。' },
+  server_error: { label: '服务错误', tone: 'bad', detail: '返回 500，用于模拟服务内部异常。' },
+  unavailable: { label: '不可用', tone: 'warn', detail: '返回 503，用于模拟服务维护或临时不可用。' },
+  timeout: { label: '超时', tone: 'warn', detail: '返回 504，用于模拟上游响应超时。' },
+}
 
 const endpointRows: Array<{ key: keyof EndpointSet; label: string }> = [
-  { key: "baseUrl", label: "基础地址" },
-  { key: "chatUrl", label: "聊天接口" },
-];
+  { key: 'baseUrl', label: '基础地址' },
+  { key: 'chatUrl', label: '聊天接口' },
+]
 
 function App() {
-  const [config, setConfig] = useState<ConfigView | null>(null);
-  const [draftKey, setDraftKey] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [noticeType, setNoticeType] = useState<"info" | "success" | "error">(
-    "info"
-  );
+  const [config, setConfig] = useState<ConfigView | null>(null)
+  const [draftKey, setDraftKey] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [noticeType, setNoticeType] = useState<'info' | 'success' | 'error'>('info')
 
-  function showNotice(
-    message: string,
-    type: "info" | "success" | "error" = "info"
-  ) {
-    setNotice(message);
-    setNoticeType(type);
+  function showNotice(message: string, type: 'info' | 'success' | 'error' = 'info') {
+    setNotice(message)
+    setNoticeType(type)
   }
 
   async function load() {
-    const response = await fetch("/api/config");
+    const response = await fetch('/api/config')
     if (!response.ok) {
-      throw new Error("config request failed");
+      throw new Error('config request failed')
     }
-    const data = (await response.json()) as ConfigView;
-    setConfig(data);
-    setDraftKey(data.apiKey);
+    const data = (await response.json()) as ConfigView
+    setConfig(data)
+    setDraftKey(data.apiKey)
   }
 
   useEffect(() => {
-    load().catch(() =>
-      showNotice("读取配置失败，请确认控制台服务正在运行。", "error")
-    );
-  }, []);
+    load().catch(() => showNotice('读取配置失败，请确认控制台服务正在运行。', 'error'))
+  }, [])
 
   const curlSample = useMemo(() => {
-    if (!config) return "";
-    const first = config.ports[0];
-    const key = draftKey || "<api-key>";
+    if (!config) return ''
+    const first = config.ports[0]
+    const key = draftKey || '<api-key>'
     return [
       `curl ${first.local.chatUrl}`,
       `  -H "Authorization: Bearer ${key}"`,
       `  -H "Content-Type: application/json"`,
       `  -d "{\\"model\\":\\"${first.modelName}\\",\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"ping\\"}]}"`,
-    ].join(" \\\n");
-  }, [config, draftKey]);
+    ].join(' \\\n')
+  }, [config, draftKey])
 
   async function save(next?: ConfigView) {
-    const base = next ?? config;
-    if (!base) return;
+    const base = next ?? config
+    if (!base) return
 
-    setSaving(true);
-    showNotice("");
+    setSaving(true)
+    showNotice('')
 
     try {
-      const response = await fetch("/api/config", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
+      const response = await fetch('/api/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           apiKey: draftKey,
-          ports: Object.fromEntries(
-            base.ports.map((item) => [
-              String(item.port),
-              { port: item.port, status: item.status },
-            ])
-          ),
+          ports: base.ports.map((item) => ({ port: item.port, mode: item.mode })),
         }),
-      });
+      })
 
       if (!response.ok) {
-        throw new Error("save request failed");
+        throw new Error('save request failed')
       }
 
-      const data = (await response.json()) as ConfigView;
-      setConfig(data);
-      setDraftKey(data.apiKey);
-      showNotice("配置已保存，各端口会立即按各自返回模式响应。", "success");
+      const data = (await response.json()) as ConfigView
+      setConfig(data)
+      setDraftKey(data.apiKey)
+      showNotice('配置已保存，各端口会立即按各自返回模式响应。', 'success')
     } catch {
-      showNotice("保存失败，请确认服务仍在运行。", "error");
+      showNotice('保存失败，请确认服务仍在运行。', 'error')
     } finally {
-      setSaving(false);
+      setSaving(false)
     }
   }
 
-  function updateStatus(port: number, status: MockStatus) {
-    if (!config) return;
+  function updateMode(port: number, mode: ReturnMode) {
+    if (!config) return
     const next = {
       ...config,
-      ports: config.ports.map((item) =>
-        item.port === port ? { ...item, status } : item
-      ),
-    };
-    setConfig(next);
-    void save(next);
+      ports: config.ports.map((item) => (item.port === port ? { ...item, mode } : item)),
+    }
+    setConfig(next)
+    void save(next)
   }
 
-  async function copy(text: string, label = "内容") {
+  async function copy(text: string, label = '内容') {
     try {
-      await navigator.clipboard.writeText(text);
-      showNotice(`${label}已复制到剪贴板。`, "success");
+      await navigator.clipboard.writeText(text)
+      showNotice(`${label}已复制到剪贴板。`, 'success')
     } catch {
-      showNotice("复制失败，请手动选中路径复制。", "error");
+      showNotice('复制失败，请手动选中路径复制。', 'error')
     }
   }
 
@@ -185,10 +153,10 @@ function App() {
       <main className="shell loading">
         <p className="loading-text">正在连接模拟接口响应控制台...</p>
       </main>
-    );
+    )
   }
 
-  const portCount = config.ports.length;
+  const portCount = config.ports.length
 
   return (
     <main className="shell">
@@ -200,9 +168,7 @@ function App() {
         <div className="topbar-meta">
           <div className="meta-item">
             <span className="meta-label">控制台地址</span>
-            <code className="meta-value">
-              http://localhost:{config.webPort}
-            </code>
+            <code className="meta-value">http://localhost:{config.webPort}</code>
           </div>
           <div className="meta-item">
             <span className="meta-label">聊天接口</span>
@@ -231,13 +197,8 @@ function App() {
             placeholder="sk-..."
             aria-label="接口密钥"
           />
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => save()}
-            disabled={saving}
-          >
-            {saving ? "保存中..." : "保存密钥"}
+          <button type="button" className="btn-primary" onClick={() => save()} disabled={saving}>
+            {saving ? '保存中...' : '保存密钥'}
           </button>
         </div>
       </section>
@@ -245,7 +206,7 @@ function App() {
       {/* 端口卡片网格 */}
       <section className="ports" aria-label="端口配置">
         {config.ports.map((item) => {
-          const meta = statusMeta[item.status];
+          const meta = modeMeta[item.mode]
           return (
             <article className="port-card" key={item.port}>
               {/* 卡片头部 */}
@@ -264,17 +225,12 @@ function App() {
                 <label htmlFor={`mode-${item.port}`}>返回模式</label>
                 <select
                   id={`mode-${item.port}`}
-                  value={item.status}
-                  onChange={(event) =>
-                    updateStatus(
-                      item.port,
-                      Number(event.target.value) as MockStatus
-                    )
-                  }
+                  value={item.mode}
+                  onChange={(event) => updateMode(item.port, event.target.value as ReturnMode)}
                 >
-                  {config.allowedStatus.map((status) => (
-                    <option value={status} key={status}>
-                      {status} - {statusMeta[status].label}
+                  {config.returnModes.map((rm) => (
+                    <option value={rm.mode} key={rm.mode}>
+                      {rm.label}
                     </option>
                   ))}
                 </select>
@@ -287,7 +243,7 @@ function App() {
                 <button
                   type="button"
                   className="btn-copy"
-                  onClick={() => copy(item.modelName, "模型名")}
+                  onClick={() => copy(item.modelName, '模型名')}
                   aria-label={`复制模型名 ${item.modelName}`}
                 >
                   复制
@@ -295,21 +251,13 @@ function App() {
               </div>
 
               {/* 连接路径 */}
-              <EndpointGroup
-                title="本机连接"
-                endpoints={item.local}
-                onCopy={copy}
-              />
-              <EndpointGroup
-                title="Docker 连接"
-                endpoints={item.docker}
-                onCopy={copy}
-              />
+              <EndpointGroup title="本机连接" endpoints={item.local} onCopy={copy} />
+              <EndpointGroup title="Docker 连接" endpoints={item.docker} onCopy={copy} />
 
               {/* 模式说明 */}
               <p className="card-detail">{meta.detail}</p>
             </article>
-          );
+          )
         })}
       </section>
 
@@ -317,16 +265,10 @@ function App() {
       <section className="quicktest" aria-label="快速测试">
         <div className="quicktest-head">
           <h2>快速测试</h2>
-          <p>
-            默认使用第一个端口生成 curl 示例，替换端口和模型名即可测试其他端口。
-          </p>
+          <p>默认使用第一个端口生成 curl 示例，替换端口和模型名即可测试其他端口。</p>
         </div>
         <pre className="curl-block">{curlSample}</pre>
-        <button
-          type="button"
-          className="btn-copy"
-          onClick={() => copy(curlSample, "curl 示例")}
-        >
+        <button type="button" className="btn-copy" onClick={() => copy(curlSample, 'curl 示例')}>
           复制 curl
         </button>
       </section>
@@ -334,17 +276,14 @@ function App() {
       {/* 页脚状态 */}
       <footer className="footer">
         <span className="footer-time">
-          最后保存：
-          {new Date(config.updatedAt).toLocaleString("zh-CN", {
-            hour12: false,
-          })}
+          最后保存：{new Date(config.updatedAt).toLocaleString('zh-CN', { hour12: false })}
         </span>
         <span className={`footer-notice footer-notice-${noticeType}`}>
-          {notice || "本工具仅建议本机运行，不建议公网暴露。"}
+          {notice || '本工具仅建议本机运行，不建议公网暴露。'}
         </span>
       </footer>
     </main>
-  );
+  )
 }
 
 function EndpointGroup({
@@ -352,16 +291,16 @@ function EndpointGroup({
   endpoints,
   onCopy,
 }: {
-  title: string;
-  endpoints: EndpointSet;
-  onCopy: (text: string, label?: string) => Promise<void>;
+  title: string
+  endpoints: EndpointSet
+  onCopy: (text: string, label?: string) => Promise<void>
 }) {
   return (
     <div className="endpoint-group">
       <h3 className="endpoint-group-title">{title}</h3>
       <div className="endpoint-rows">
         {endpointRows.map((row) => {
-          const value = endpoints[row.key];
+          const value = endpoints[row.key]
           return (
             <div className="endpoint-row" key={row.key}>
               <span className="endpoint-row-label">{row.label}</span>
@@ -375,11 +314,11 @@ function EndpointGroup({
                 复制
               </button>
             </div>
-          );
+          )
         })}
       </div>
     </div>
-  );
+  )
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById('root')!).render(<App />)

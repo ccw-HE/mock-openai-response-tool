@@ -38,18 +38,25 @@ body {
   min-height: 100vh;
   background: var(--bg);
   color: var(--ink);
-  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI",
+    sans-serif;
   font-size: 15px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
-h1, h2, h3, p {
+h1,
+h2,
+h3,
+p {
   margin: 0;
 }
 
-code, pre, .mono {
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+code,
+pre,
+.mono {
+  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono",
+    monospace;
 }
 
 /* ===== 布局容器 ===== */
@@ -157,7 +164,8 @@ code, pre, .mono {
 }
 
 /* ===== 输入框 ===== */
-input, select {
+input,
+select {
   font: inherit;
   width: 100%;
   min-width: 0;
@@ -170,7 +178,8 @@ input, select {
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-input:focus, select:focus {
+input:focus,
+select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
@@ -188,7 +197,8 @@ button {
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease,
+    color 0.2s ease, opacity 0.2s ease;
 }
 
 .btn-primary {
@@ -300,10 +310,15 @@ button:focus-visible {
   color: var(--warn);
   background: var(--warn-soft);
 }
-
 .badge-bad {
   color: var(--bad);
   background: var(--bad-soft);
+}
+
+.badge-neutral {
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
 }
 
 /* ===== 返回模式选择 ===== */
