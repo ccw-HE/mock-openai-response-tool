@@ -3,6 +3,8 @@
   --bg: #f6f8fa;
   --surface: #ffffff;
   --surface-2: #f0f3f6;
+  --surface-warm: #f7f1e8;
+  --surface-warm-2: #efe5d8;
   --code-bg: #1e2530;
   --code-line: #2d3540;
   --code-text: #d1d9e0;
@@ -449,18 +451,19 @@ button:focus-visible {
 
 /* ===== 连接路径组 ===== */
 .endpoint-group {
-  border: 1px solid var(--code-line);
+  border: 1px solid #dfd2c3;
   border-radius: 8px;
   overflow: hidden;
-  background: var(--code-bg);
+  background: var(--surface-warm);
 }
 
 .endpoint-group-title {
   padding: 8px 12px;
   font-size: 0.8rem;
   font-weight: 600;
-  color: #a8b3c0;
-  border-bottom: 1px solid var(--code-line);
+  color: #2f261c;
+  border-bottom: 1px solid #dfd2c3;
+  background: var(--surface-warm-2);
 }
 
 .endpoint-rows {
@@ -473,7 +476,7 @@ button:focus-visible {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--code-line);
+  border-bottom: 1px solid #e4d8ca;
 }
 
 .endpoint-row:last-child {
@@ -482,7 +485,7 @@ button:focus-visible {
 
 .endpoint-row-label {
   font-size: 0.78rem;
-  color: #7d8895;
+  color: #6b5744;
   white-space: nowrap;
   min-width: 56px;
 }
@@ -491,7 +494,7 @@ button:focus-visible {
   flex: 1;
   min-width: 0;
   font-size: 0.78rem;
-  color: var(--code-text);
+  color: #1f2328;
   line-height: 1.4;
   overflow-wrap: anywhere;
   word-break: break-all;
@@ -499,14 +502,14 @@ button:focus-visible {
 
 .endpoint-row .btn-copy {
   flex-shrink: 0;
-  background: transparent;
-  color: #a8b3c0;
-  border-color: var(--code-line);
+  background: #fffaf4;
+  color: #2f261c;
+  border-color: #d7c8b7;
 }
 
 .endpoint-row .btn-copy:hover {
-  background: var(--code-line);
-  color: #d1d9e0;
+  background: #eadfce;
+  color: #1f2328;
 }
 
 /* ===== 模式说明 ===== */
@@ -517,8 +520,8 @@ button:focus-visible {
   text-wrap: pretty;
 }
 
-/* ===== 快速测试区 ===== */
-.quicktest {
+/* ===== 日志流 ===== */
+.request-log {
   padding: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -526,32 +529,98 @@ button:focus-visible {
   margin-bottom: 20px;
 }
 
-.quicktest-head {
+.request-log-head {
   margin-bottom: 12px;
 }
 
-.quicktest-head h2 {
+.request-log-head h2 {
   font-size: 1rem;
   font-weight: 600;
   margin-bottom: 4px;
 }
 
-.quicktest-head p {
+.request-log-head p {
   font-size: 0.8rem;
   color: var(--muted);
 }
 
-.curl-block {
-  margin: 0 0 12px;
-  padding: 12px;
+.request-log-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--code-bg);
-  color: var(--code-text);
+  overflow: hidden;
+}
+
+.request-log-row {
+  display: grid;
+  grid-template-columns: minmax(150px, max-content) 56px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  background: #fbfcfd;
+}
+
+.request-log-row:last-child {
+  border-bottom: none;
+}
+
+.request-log-time,
+.request-log-port {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.request-log-port {
+  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-weight: 600;
+}
+
+.request-log-route {
+  min-width: 0;
+  color: var(--ink);
   font-size: 0.8rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-all;
+}
+
+.request-log-status {
+  justify-self: end;
+  min-width: 48px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.request-log-status-ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.request-log-status-warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.request-log-status-bad {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.request-log-status-neutral {
+  color: var(--muted);
+  background: var(--surface-2);
+}
+
+.request-log-empty {
+  padding: 14px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 
 /* ===== 页脚 ===== */
@@ -619,6 +688,16 @@ button:focus-visible {
 
   .endpoint-row-value {
     flex: 1 1 100%;
+  }
+
+  .request-log-row {
+    grid-template-columns: 1fr 56px;
+    gap: 6px 10px;
+  }
+
+  .request-log-time,
+  .request-log-route {
+    grid-column: 1 / -1;
   }
 }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 
@@ -45,6 +45,15 @@ type ConfigView = {
   ports: PortConfig[]
   returnModes: ReturnModeMeta[]
 }
+type RequestLogEntry = {
+  id: string
+  isoTime: string
+  port: number
+  method: string
+  path: string
+  status: number
+  mode: ReturnMode | 'unknown'
+}
 
 const modeMeta: Record<ReturnMode, { label: string; tone: string; detail: string }> = {
   success: { label: '成功', tone: 'ok', detail: '返回 200 和 OpenAI Chat 风格响应结构，包含当前系统时间。' },
@@ -64,6 +73,7 @@ const endpointRows: Array<{ key: keyof EndpointSet; label: string }> = [
 
 function App() {
   const [config, setConfig] = useState<ConfigView | null>(null)
+  const [requestLogs, setRequestLogs] = useState<RequestLogEntry[]>([])
   const [draftKey, setDraftKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [portBusy, setPortBusy] = useState(false)
@@ -83,21 +93,24 @@ function App() {
     setDraftKey(data.apiKey)
   }
 
+  async function loadRequestLogs() {
+    const response = await fetch('/api/request-logs')
+    if (!response.ok) throw new Error('request logs failed')
+    const data = (await response.json()) as { logs: RequestLogEntry[] }
+    setRequestLogs(data.logs)
+  }
+
   useEffect(() => {
     load().catch(() => showNotice('读取配置失败，请确认控制台服务正在运行。', 'error'))
   }, [])
 
-  const curlSample = useMemo(() => {
-    if (!config) return ''
-    const first = config.ports[0]
-    const key = draftKey || '<api-key>'
-    return [
-      `curl ${first.local.chatUrl}`,
-      `  -H "Authorization: Bearer ${key}"`,
-      `  -H "Content-Type: application/json"`,
-      `  -d "{\\"model\\":\\"${first.modelName}\\",\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"ping\\"}]}"`,
-    ].join(' \\\n')
-  }, [config, draftKey])
+  useEffect(() => {
+    void loadRequestLogs().catch(() => undefined)
+    const timer = window.setInterval(() => {
+      void loadRequestLogs().catch(() => undefined)
+    }, 2000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   async function save(next?: ConfigView) {
     const base = next ?? config
@@ -212,7 +225,7 @@ function App() {
       {/* 顶部状态栏 */}
       <header className="topbar">
         <div className="topbar-title">
-          <h1>模拟接口响应控制台</h1>
+          <h1>模拟 API 响应控制台</h1>
         </div>
         <div className="topbar-meta">
           <div className="meta-item">
@@ -348,16 +361,32 @@ function App() {
         })}
       </section>
 
-      {/* 快速测试区 */}
-      <section className="quicktest" aria-label="快速测试">
-        <div className="quicktest-head">
-          <h2>快速测试</h2>
-          <p>默认使用第一个端口生成 curl 示例，替换端口和模型名即可测试其他端口。</p>
+      {/* 日志流 */}
+      <section className="request-log" aria-label="日志流">
+        <div className="request-log-head">
+          <h2>日志流</h2>
+          <p>最近 10 条模拟接口请求，时间精确到秒。</p>
         </div>
-        <pre className="curl-block">{curlSample}</pre>
-        <button type="button" className="btn-copy" onClick={() => copy(curlSample, 'curl 示例')}>
-          复制 curl
-        </button>
+        {requestLogs.length > 0 ? (
+          <div className="request-log-list" role="list">
+            {requestLogs.map((log) => (
+              <div className="request-log-row" role="listitem" key={log.id}>
+                <time className="request-log-time" dateTime={log.isoTime}>
+                  {formatLogTime(log.isoTime)}
+                </time>
+                <span className="request-log-port">:{log.port}</span>
+                <code className="request-log-route">
+                  {log.method} {log.path}
+                </code>
+                <span className={`request-log-status request-log-status-${statusTone(log.status)}`}>
+                  {log.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="request-log-empty">暂无请求记录。</p>
+        )}
       </section>
 
       {/* 页脚状态 */}
@@ -371,6 +400,25 @@ function App() {
       </footer>
     </main>
   )
+}
+
+function formatLogTime(value: string) {
+  return new Date(value).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+}
+
+function statusTone(status: number) {
+  if (status >= 200 && status < 300) return 'ok'
+  if (status >= 400 && status < 500) return 'warn'
+  if (status >= 500) return 'bad'
+  return 'neutral'
 }
 
 function EndpointGroup({

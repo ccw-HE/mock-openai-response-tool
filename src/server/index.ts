@@ -71,6 +71,15 @@ function modeToStatus(mode: ReturnMode): number {
 
 type PortConfig = { port: number; mode: ReturnMode };
 type AppConfig = { apiKey: string; ports: PortConfig[] };
+type RequestLogEntry = {
+  id: string;
+  isoTime: string;
+  port: number;
+  method: string;
+  path: string;
+  status: number;
+  mode: ReturnMode | "unknown";
+};
 
 type RuntimeState = {
   config: AppConfig;
@@ -86,6 +95,7 @@ const state: RuntimeState = {
   config: structuredClone(defaultConfig),
   updatedAt: new Date().toISOString(),
 };
+const requestLogs: RequestLogEntry[] = [];
 
 /* ===== 端口生命周期管理器 ===== */
 
@@ -418,10 +428,30 @@ function getPortMode(port: number): ReturnMode | undefined {
   return state.config.ports.find((p) => p.port === port)?.mode;
 }
 
+function addRequestLog(entry: Omit<RequestLogEntry, "id">) {
+  requestLogs.unshift({
+    ...entry,
+    id: `log-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  });
+  requestLogs.splice(10);
+}
+
 /* ===== 模拟路由注册 ===== */
 
 async function registerMockRoutes(app: FastifyInstance, port: number) {
   await app.register(cors, { origin: true });
+
+  app.addHook("onResponse", async (request, reply) => {
+    if (request.url === "/health") return;
+    addRequestLog({
+      isoTime: new Date().toISOString(),
+      port,
+      method: request.method,
+      path: request.url,
+      status: reply.statusCode,
+      mode: getPortMode(port) ?? "unknown",
+    });
+  });
 
   app.get("/health", async () => {
     const mode = getPortMode(port) ?? "success";
@@ -532,6 +562,10 @@ async function createWebServer() {
   await app.register(cors, { origin: true });
 
   app.get("/api/config", async () => configView());
+
+  app.get("/api/request-logs", async () => ({
+    logs: requestLogs,
+  }));
 
   app.put("/api/config", async (request, reply) => {
     return withPortLock(async () => {
