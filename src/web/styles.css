@@ -244,6 +244,61 @@ button:focus-visible {
   outline-offset: 2px;
 }
 
+/* ===== 端口工具栏 ===== */
+.port-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin-bottom: 16px;
+}
+
+.port-toolbar-count {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.port-toolbar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-port {
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 0.85rem;
+}
+
+.btn-port:hover {
+  background: var(--border);
+}
+
+.btn-port:active {
+  background: var(--border-strong);
+}
+
+.btn-port-danger {
+  color: var(--bad);
+  border-color: var(--bad-soft);
+}
+
+.btn-port-danger:hover {
+  background: var(--bad-soft);
+}
+
+.btn-port-danger:active {
+  background: #f8d8d8;
+}
+
 /* ===== 端口卡片网格 ===== */
 .ports {
   display: grid;
@@ -268,6 +323,29 @@ button:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.card-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-delete {
+  background: transparent;
+  color: var(--bad);
+  border: 1px solid var(--bad-soft);
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+}
+
+.btn-delete:hover {
+  background: var(--bad-soft);
+}
+
+.btn-delete:active {
+  background: #f8d8d8;
 }
 
 .card-port {

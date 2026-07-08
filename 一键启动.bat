@@ -73,7 +73,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo 已完成关闭。5000、5001、5002、5003 会随服务进程释放。
+echo 已完成关闭。模拟端口会随服务进程释放。
 echo.
 if "%MOCK_API_NO_PAUSE%"=="1" exit /b 0
 pause

@@ -39,6 +39,9 @@ type ConfigView = {
   openaiModelsPath: string
   openaiApiBasePath: string
   webPort: number
+  minPorts: number
+  maxPorts: number
+  portRange: { min: number; max: number }
   ports: PortConfig[]
   returnModes: ReturnModeMeta[]
 }
@@ -63,6 +66,7 @@ function App() {
   const [config, setConfig] = useState<ConfigView | null>(null)
   const [draftKey, setDraftKey] = useState('')
   const [saving, setSaving] = useState(false)
+  const [portBusy, setPortBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [noticeType, setNoticeType] = useState<'info' | 'success' | 'error'>('info')
 
@@ -73,9 +77,7 @@ function App() {
 
   async function load() {
     const response = await fetch('/api/config')
-    if (!response.ok) {
-      throw new Error('config request failed')
-    }
+    if (!response.ok) throw new Error('config request failed')
     const data = (await response.json()) as ConfigView
     setConfig(data)
     setDraftKey(data.apiKey)
@@ -114,9 +116,7 @@ function App() {
         }),
       })
 
-      if (!response.ok) {
-        throw new Error('save request failed')
-      }
+      if (!response.ok) throw new Error('save request failed')
 
       const data = (await response.json()) as ConfigView
       setConfig(data)
@@ -139,6 +139,52 @@ function App() {
     void save(next)
   }
 
+  async function addPort() {
+    if (!config) return
+    if (config.ports.length >= config.maxPorts) return
+
+    setPortBusy(true)
+    showNotice('')
+
+    try {
+      const response = await fetch('/api/ports', { method: 'POST' })
+      if (!response.ok) {
+        const err = await response.json() as { error?: string }
+        throw new Error(err.error || '添加端口失败')
+      }
+      const data = (await response.json()) as ConfigView
+      setConfig(data)
+      showNotice(`已添加端口 ${data.ports[data.ports.length - 1].port}`, 'success')
+    } catch (err) {
+      showNotice((err as Error).message, 'error')
+    } finally {
+      setPortBusy(false)
+    }
+  }
+
+  async function removePort(port: number) {
+    if (!config) return
+    if (config.ports.length <= config.minPorts) return
+
+    setPortBusy(true)
+    showNotice('')
+
+    try {
+      const response = await fetch(`/api/ports/${port}`, { method: 'DELETE' })
+      if (!response.ok) {
+        const err = await response.json() as { error?: string }
+        throw new Error(err.error || '删除端口失败')
+      }
+      const data = (await response.json()) as ConfigView
+      setConfig(data)
+      showNotice(`已删除端口 ${port}`, 'success')
+    } catch (err) {
+      showNotice((err as Error).message, 'error')
+    } finally {
+      setPortBusy(false)
+    }
+  }
+
   async function copy(text: string, label = '内容') {
     try {
       await navigator.clipboard.writeText(text)
@@ -157,6 +203,9 @@ function App() {
   }
 
   const portCount = config.ports.length
+  const canAdd = portCount < config.maxPorts && !portBusy
+  const canRemove = portCount > config.minPorts && !portBusy
+  const maxPort = Math.max(...config.ports.map((p) => p.port))
 
   return (
     <main className="shell">
@@ -176,7 +225,7 @@ function App() {
           </div>
           <div className="meta-item">
             <span className="meta-label">模拟端口</span>
-            <span className="meta-value">{portCount} 个</span>
+            <span className="meta-value">{portCount} / {config.maxPorts}</span>
           </div>
         </div>
       </header>
@@ -203,10 +252,36 @@ function App() {
         </div>
       </section>
 
+      {/* 端口工具栏 */}
+      <section className="port-toolbar" aria-label="端口管理">
+        <span className="port-toolbar-count">端口 {portCount} / {config.maxPorts}</span>
+        <div className="port-toolbar-actions">
+          <button
+            type="button"
+            className="btn-port"
+            onClick={addPort}
+            disabled={!canAdd}
+            aria-label="添加端口"
+          >
+            添加端口
+          </button>
+          <button
+            type="button"
+            className="btn-port btn-port-danger"
+            onClick={() => removePort(maxPort)}
+            disabled={!canRemove}
+            aria-label={`删除端口 ${maxPort}`}
+          >
+            删除端口 {maxPort}
+          </button>
+        </div>
+      </section>
+
       {/* 端口卡片网格 */}
       <section className="ports" aria-label="端口配置">
         {config.ports.map((item) => {
           const meta = modeMeta[item.mode]
+          const isOnlyPort = config.ports.length <= config.minPorts
           return (
             <article className="port-card" key={item.port}>
               {/* 卡片头部 */}
@@ -215,9 +290,21 @@ function App() {
                   <span className="card-port-label">端口</span>
                   <span className="card-port-num">{item.port}</span>
                 </div>
-                <span className={`badge badge-${meta.tone}`}>
-                  {item.status} {meta.label}
-                </span>
+                <div className="card-head-right">
+                  <span className={`badge badge-${meta.tone}`}>
+                    {item.status} {meta.label}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-delete"
+                    onClick={() => removePort(item.port)}
+                    disabled={isOnlyPort || portBusy}
+                    aria-label={`删除端口 ${item.port}`}
+                    title={isOnlyPort ? '至少保留1个端口' : `删除端口 ${item.port}`}
+                  >
+                    删除
+                  </button>
+                </div>
               </div>
 
               {/* 返回模式选择 */}
