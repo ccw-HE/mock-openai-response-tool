@@ -1,0 +1,385 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "./styles.css";
+
+type MockStatus = 200 | 429 | 403 | 401 | 500 | 503 | 504;
+type EndpointSet = {
+  baseUrl: string;
+  chatUrl: string;
+  modelUrl: string;
+  openaiModelsUrl: string;
+};
+type PortConfig = {
+  port: number;
+  status: MockStatus;
+  modelName: string;
+  chatUrl: string;
+  modelUrl: string;
+  openaiModelsUrl: string;
+  local: EndpointSet;
+  docker: EndpointSet;
+};
+type ConfigView = {
+  apiKey: string;
+  updatedAt: string;
+  chatPath: string;
+  modelPath: string;
+  openaiModelsPath: string;
+  openaiApiBasePath: string;
+  webPort: number;
+  ports: PortConfig[];
+  allowedStatus: MockStatus[];
+};
+
+const statusMeta: Record<
+  MockStatus,
+  { label: string; tone: string; detail: string }
+> = {
+  200: {
+    label: "成功",
+    tone: "ok",
+    detail: "返回 200 和 OpenAI Chat 风格响应结构，包含当前系统时间。",
+  },
+  429: {
+    label: "限流",
+    tone: "warn",
+    detail: "返回 429，用于测试限流、重试和队列策略。",
+  },
+  403: {
+    label: "拒绝",
+    tone: "bad",
+    detail: "返回 403，用于模拟权限不足或访问被拒绝。",
+  },
+  401: {
+    label: "鉴权失败",
+    tone: "bad",
+    detail: "返回 401，用于模拟密钥缺失或密钥错误。",
+  },
+  500: {
+    label: "服务错误",
+    tone: "bad",
+    detail: "返回 500，用于模拟服务内部异常。",
+  },
+  503: {
+    label: "不可用",
+    tone: "warn",
+    detail: "返回 503，用于模拟服务维护或临时不可用。",
+  },
+  504: {
+    label: "超时",
+    tone: "warn",
+    detail: "返回 504，用于模拟上游响应超时。",
+  },
+};
+
+const endpointRows: Array<{ key: keyof EndpointSet; label: string }> = [
+  { key: "baseUrl", label: "基础地址" },
+  { key: "chatUrl", label: "聊天接口" },
+];
+
+function App() {
+  const [config, setConfig] = useState<ConfigView | null>(null);
+  const [draftKey, setDraftKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [noticeType, setNoticeType] = useState<"info" | "success" | "error">(
+    "info"
+  );
+
+  function showNotice(
+    message: string,
+    type: "info" | "success" | "error" = "info"
+  ) {
+    setNotice(message);
+    setNoticeType(type);
+  }
+
+  async function load() {
+    const response = await fetch("/api/config");
+    if (!response.ok) {
+      throw new Error("config request failed");
+    }
+    const data = (await response.json()) as ConfigView;
+    setConfig(data);
+    setDraftKey(data.apiKey);
+  }
+
+  useEffect(() => {
+    load().catch(() =>
+      showNotice("读取配置失败，请确认控制台服务正在运行。", "error")
+    );
+  }, []);
+
+  const curlSample = useMemo(() => {
+    if (!config) return "";
+    const first = config.ports[0];
+    const key = draftKey || "<api-key>";
+    return [
+      `curl ${first.local.chatUrl}`,
+      `  -H "Authorization: Bearer ${key}"`,
+      `  -H "Content-Type: application/json"`,
+      `  -d "{\\"model\\":\\"${first.modelName}\\",\\"messages\\":[{\\"role\\":\\"user\\",\\"content\\":\\"ping\\"}]}"`,
+    ].join(" \\\n");
+  }, [config, draftKey]);
+
+  async function save(next?: ConfigView) {
+    const base = next ?? config;
+    if (!base) return;
+
+    setSaving(true);
+    showNotice("");
+
+    try {
+      const response = await fetch("/api/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          apiKey: draftKey,
+          ports: Object.fromEntries(
+            base.ports.map((item) => [
+              String(item.port),
+              { port: item.port, status: item.status },
+            ])
+          ),
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("save request failed");
+      }
+
+      const data = (await response.json()) as ConfigView;
+      setConfig(data);
+      setDraftKey(data.apiKey);
+      showNotice("配置已保存，各端口会立即按各自返回模式响应。", "success");
+    } catch {
+      showNotice("保存失败，请确认服务仍在运行。", "error");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function updateStatus(port: number, status: MockStatus) {
+    if (!config) return;
+    const next = {
+      ...config,
+      ports: config.ports.map((item) =>
+        item.port === port ? { ...item, status } : item
+      ),
+    };
+    setConfig(next);
+    void save(next);
+  }
+
+  async function copy(text: string, label = "内容") {
+    try {
+      await navigator.clipboard.writeText(text);
+      showNotice(`${label}已复制到剪贴板。`, "success");
+    } catch {
+      showNotice("复制失败，请手动选中路径复制。", "error");
+    }
+  }
+
+  if (!config) {
+    return (
+      <main className="shell loading">
+        <p className="loading-text">正在连接模拟接口响应控制台...</p>
+      </main>
+    );
+  }
+
+  const portCount = config.ports.length;
+
+  return (
+    <main className="shell">
+      {/* 顶部状态栏 */}
+      <header className="topbar">
+        <div className="topbar-title">
+          <h1>模拟接口响应控制台</h1>
+        </div>
+        <div className="topbar-meta">
+          <div className="meta-item">
+            <span className="meta-label">控制台地址</span>
+            <code className="meta-value">
+              http://localhost:{config.webPort}
+            </code>
+          </div>
+          <div className="meta-item">
+            <span className="meta-label">聊天接口</span>
+            <code className="meta-value">POST {config.chatPath}</code>
+          </div>
+          <div className="meta-item">
+            <span className="meta-label">模拟端口</span>
+            <span className="meta-value">{portCount} 个</span>
+          </div>
+        </div>
+      </header>
+
+      {/* 全局设置区 */}
+      <section className="settings" aria-label="全局设置">
+        <div className="settings-label">
+          <label htmlFor="api-key">接口密钥</label>
+          <p className="settings-hint">所有模拟端口共用此 Bearer Token。</p>
+        </div>
+        <div className="settings-input">
+          <input
+            id="api-key"
+            type="text"
+            value={draftKey}
+            onChange={(event) => setDraftKey(event.target.value)}
+            spellCheck={false}
+            placeholder="sk-..."
+            aria-label="接口密钥"
+          />
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => save()}
+            disabled={saving}
+          >
+            {saving ? "保存中..." : "保存密钥"}
+          </button>
+        </div>
+      </section>
+
+      {/* 端口卡片网格 */}
+      <section className="ports" aria-label="端口配置">
+        {config.ports.map((item) => {
+          const meta = statusMeta[item.status];
+          return (
+            <article className="port-card" key={item.port}>
+              {/* 卡片头部 */}
+              <div className="card-head">
+                <div className="card-port">
+                  <span className="card-port-label">端口</span>
+                  <span className="card-port-num">{item.port}</span>
+                </div>
+                <span className={`badge badge-${meta.tone}`}>
+                  {item.status} {meta.label}
+                </span>
+              </div>
+
+              {/* 返回模式选择 */}
+              <div className="card-mode">
+                <label htmlFor={`mode-${item.port}`}>返回模式</label>
+                <select
+                  id={`mode-${item.port}`}
+                  value={item.status}
+                  onChange={(event) =>
+                    updateStatus(
+                      item.port,
+                      Number(event.target.value) as MockStatus
+                    )
+                  }
+                >
+                  {config.allowedStatus.map((status) => (
+                    <option value={status} key={status}>
+                      {status} - {statusMeta[status].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 模型名 */}
+              <div className="card-model">
+                <span className="card-model-label">模型名</span>
+                <code className="card-model-value">{item.modelName}</code>
+                <button
+                  type="button"
+                  className="btn-copy"
+                  onClick={() => copy(item.modelName, "模型名")}
+                  aria-label={`复制模型名 ${item.modelName}`}
+                >
+                  复制
+                </button>
+              </div>
+
+              {/* 连接路径 */}
+              <EndpointGroup
+                title="本机连接"
+                endpoints={item.local}
+                onCopy={copy}
+              />
+              <EndpointGroup
+                title="Docker 连接"
+                endpoints={item.docker}
+                onCopy={copy}
+              />
+
+              {/* 模式说明 */}
+              <p className="card-detail">{meta.detail}</p>
+            </article>
+          );
+        })}
+      </section>
+
+      {/* 快速测试区 */}
+      <section className="quicktest" aria-label="快速测试">
+        <div className="quicktest-head">
+          <h2>快速测试</h2>
+          <p>
+            默认使用第一个端口生成 curl 示例，替换端口和模型名即可测试其他端口。
+          </p>
+        </div>
+        <pre className="curl-block">{curlSample}</pre>
+        <button
+          type="button"
+          className="btn-copy"
+          onClick={() => copy(curlSample, "curl 示例")}
+        >
+          复制 curl
+        </button>
+      </section>
+
+      {/* 页脚状态 */}
+      <footer className="footer">
+        <span className="footer-time">
+          最后保存：
+          {new Date(config.updatedAt).toLocaleString("zh-CN", {
+            hour12: false,
+          })}
+        </span>
+        <span className={`footer-notice footer-notice-${noticeType}`}>
+          {notice || "本工具仅建议本机运行，不建议公网暴露。"}
+        </span>
+      </footer>
+    </main>
+  );
+}
+
+function EndpointGroup({
+  title,
+  endpoints,
+  onCopy,
+}: {
+  title: string;
+  endpoints: EndpointSet;
+  onCopy: (text: string, label?: string) => Promise<void>;
+}) {
+  return (
+    <div className="endpoint-group">
+      <h3 className="endpoint-group-title">{title}</h3>
+      <div className="endpoint-rows">
+        {endpointRows.map((row) => {
+          const value = endpoints[row.key];
+          return (
+            <div className="endpoint-row" key={row.key}>
+              <span className="endpoint-row-label">{row.label}</span>
+              <code className="endpoint-row-value">{value}</code>
+              <button
+                type="button"
+                className="btn-copy"
+                onClick={() => onCopy(value, row.label)}
+                aria-label={`复制${row.label}`}
+              >
+                复制
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<App />);
