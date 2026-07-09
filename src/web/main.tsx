@@ -56,8 +56,8 @@ type RequestLogEntry = {
 }
 
 const modeMeta: Record<ReturnMode, { label: string; tone: string; detail: string }> = {
-  success: { label: '成功', tone: 'ok', detail: '返回 200 和 OpenAI Chat 风格响应结构，包含当前系统时间。' },
-  empty: { label: '空回', tone: 'neutral', detail: '返回 200，非流式返回 JSON null，流式返回 SSE data: null 和 data: [DONE]。用于测试客户端空响应处理。' },
+  success: { label: '成功', tone: 'ok', detail: '返回 200，非流式和流式请求都会包含正常内容与当前系统时间。' },
+  empty: { label: '空回', tone: 'neutral', detail: '返回 200，响应结构正常但消息内容为 null，流式返回空内容 chunk 和 data: [DONE]。用于测试客户端空响应处理。' },
   rate_limit: { label: '限流', tone: 'warn', detail: '返回 429，用于测试限流、重试和队列策略。' },
   forbidden: { label: '拒绝', tone: 'bad', detail: '返回 403，用于模拟权限不足或访问被拒绝。' },
   unauthorized: { label: '鉴权失败', tone: 'bad', detail: '返回 401，用于模拟密钥缺失或密钥错误。' },
@@ -79,6 +79,7 @@ function App() {
   const [portBusy, setPortBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [noticeType, setNoticeType] = useState<'info' | 'success' | 'error'>('info')
+  const [loadError, setLoadError] = useState('')
 
   function showNotice(message: string, type: 'info' | 'success' | 'error' = 'info') {
     setNotice(message)
@@ -91,6 +92,7 @@ function App() {
     const data = (await response.json()) as ConfigView
     setConfig(data)
     setDraftKey(data.apiKey)
+    setLoadError('')
   }
 
   async function loadRequestLogs() {
@@ -101,7 +103,7 @@ function App() {
   }
 
   useEffect(() => {
-    load().catch(() => showNotice('读取配置失败，请确认控制台服务正在运行。', 'error'))
+    load().catch(() => setLoadError('读取配置失败，请确认控制台服务正在运行。'))
   }, [])
 
   useEffect(() => {
@@ -209,8 +211,27 @@ function App() {
 
   if (!config) {
     return (
-      <main className="shell loading">
-        <p className="loading-text">正在连接模拟接口响应控制台...</p>
+      <main className="shell loading" aria-live="polite">
+        {loadError ? (
+          <section className="load-error" role="alert" aria-label="配置读取失败">
+            <h1>控制台连接失败</h1>
+            <p>{loadError}</p>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                setLoadError('')
+                void load().catch(() =>
+                  setLoadError('读取配置失败，请确认控制台服务正在运行。')
+                )
+              }}
+            >
+              重新连接
+            </button>
+          </section>
+        ) : (
+          <p className="loading-text">正在连接模拟接口响应控制台...</p>
+        )}
       </main>
     )
   }
