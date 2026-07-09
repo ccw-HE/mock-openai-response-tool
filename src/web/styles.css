@@ -11,7 +11,7 @@
 
   --ink: #1c232e;
   --muted: #57606a;
-  --muted-2: #57606a;
+  --muted-2: #8c959f;
 
   --border: #d1d9e0;
   --border-strong: #afb8c1;
@@ -72,37 +72,11 @@ pre,
   min-height: 100vh;
   display: grid;
   place-items: center;
-  text-align: center;
 }
 
 .loading-text {
   color: var(--muted);
   font-size: 15px;
-}
-
-.load-error {
-  width: min(420px, 100%);
-  padding: 20px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  text-align: left;
-}
-
-.load-error h1 {
-  font-size: 1.05rem;
-  font-weight: 700;
-  letter-spacing: 0;
-}
-
-.load-error p {
-  margin-top: 6px;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.load-error button {
-  margin-top: 14px;
 }
 
 /* ===== 顶部状态栏 ===== */
@@ -120,7 +94,7 @@ pre,
 .topbar-title h1 {
   font-size: 1.25rem;
   font-weight: 700;
-  letter-spacing: 0;
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
@@ -159,7 +133,7 @@ pre,
   padding: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   margin-bottom: 20px;
 }
 
@@ -219,7 +193,7 @@ input::placeholder {
 /* ===== 按钮 ===== */
 button {
   font: inherit;
-  min-height: 40px;
+  min-height: 38px;
   padding: 8px 14px;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -248,7 +222,7 @@ button {
   background: var(--surface-2);
   color: var(--ink);
   border-color: var(--border);
-  min-height: 40px;
+  min-height: 32px;
   padding: 5px 10px;
   font-size: 0.8rem;
 }
@@ -282,7 +256,7 @@ button:focus-visible {
   padding: 12px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   margin-bottom: 16px;
 }
 
@@ -301,7 +275,7 @@ button:focus-visible {
   background: var(--surface-2);
   color: var(--ink);
   border: 1px solid var(--border-strong);
-  min-height: 40px;
+  min-height: 34px;
   padding: 6px 12px;
   font-size: 0.85rem;
 }
@@ -342,7 +316,7 @@ button:focus-visible {
   padding: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 /* ===== 卡片头部 ===== */
@@ -363,7 +337,7 @@ button:focus-visible {
   background: transparent;
   color: var(--bad);
   border: 1px solid var(--bad-soft);
-  min-height: 40px;
+  min-height: 30px;
   padding: 4px 10px;
   font-size: 0.78rem;
 }
@@ -393,7 +367,7 @@ button:focus-visible {
   font-weight: 700;
   color: var(--ink);
   font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
-  letter-spacing: 0;
+  letter-spacing: -0.02em;
 }
 
 /* ===== 状态徽标 ===== */
@@ -551,7 +525,7 @@ button:focus-visible {
   padding: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
   margin-bottom: 20px;
 }
 

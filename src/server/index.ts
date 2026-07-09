@@ -18,16 +18,8 @@ const OPENAI_API_BASE_PATH = "/v1";
 const CHAT_PATH = "/v1/chat/completions";
 const MODEL_PATH = "/model";
 const OPENAI_MODELS_PATH = "/v1/models";
-const WEB_PORT = readPortEnv("MOCK_WEB_PORT", 5000);
+const WEB_PORT = 5000;
 const DEFAULT_PORTS = [5001, 5002, 5003] as const;
-
-function readPortEnv(name: string, fallback: number): number {
-  const value = process.env[name];
-  if (!value) return fallback;
-  const port = Number(value);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return fallback;
-  return port;
-}
 
 /* ===== 端口规则 ===== */
 
@@ -291,8 +283,7 @@ async function loadConfig() {
   }
   const raw = await readFile(configPath, "utf8");
   try {
-    const jsonText = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-    state.config = normalizeConfig(JSON.parse(jsonText) as Partial<AppConfig>);
+    state.config = normalizeConfig(JSON.parse(raw) as Partial<AppConfig>);
   } catch (err) {
     console.warn(`配置文件解析失败，回退默认配置：${(err as Error).message}`);
     state.config = structuredClone(defaultConfig);
@@ -383,102 +374,6 @@ function successPayload(port: number, requestId: string) {
   };
 }
 
-function successStreamChunks(port: number, requestId: string) {
-  const time = now();
-  const base = {
-    id: `chatcmpl_mock_${port}_${time.unixMs}`,
-    object: "chat.completion.chunk",
-    created: Math.floor(time.unixMs / 1000),
-    model: modelName(port),
-    system_time: time,
-    mock: { port, mode: "success", path: CHAT_PATH, request_id: requestId },
-  };
-
-  return [
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: {
-            role: "assistant",
-            content: `mock success from port ${port} at ${time.local}`,
-          },
-          finish_reason: null,
-        },
-      ],
-    },
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: {},
-          finish_reason: "stop",
-        },
-      ],
-    },
-  ];
-}
-
-function emptyPayload(port: number, requestId: string) {
-  const time = now();
-  return {
-    id: `chatcmpl_mock_empty_${port}_${time.unixMs}`,
-    object: "chat.completion",
-    created: Math.floor(time.unixMs / 1000),
-    model: modelName(port),
-    system_time: time,
-    mock: { port, mode: "empty", path: CHAT_PATH, request_id: requestId },
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-        },
-        finish_reason: "stop",
-      },
-    ],
-    usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
-  };
-}
-
-function emptyStreamChunks(port: number, requestId: string) {
-  const time = now();
-  const base = {
-    id: `chatcmpl_mock_empty_${port}_${time.unixMs}`,
-    object: "chat.completion.chunk",
-    created: Math.floor(time.unixMs / 1000),
-    model: modelName(port),
-    system_time: time,
-    mock: { port, mode: "empty", path: CHAT_PATH, request_id: requestId },
-  };
-
-  return [
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: { role: "assistant", content: null },
-          finish_reason: null,
-        },
-      ],
-    },
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: {},
-          finish_reason: "stop",
-        },
-      ],
-    },
-  ];
-}
-
 function modelListPayload(
   port: number,
   requestId: string,
@@ -539,26 +434,6 @@ function addRequestLog(entry: Omit<RequestLogEntry, "id">) {
     id: `log-${Date.now()}-${Math.random().toString(16).slice(2)}`,
   });
   requestLogs.splice(10);
-}
-
-function sendStreamResponse(
-  reply: FastifyReply,
-  chunks: Array<Record<string, unknown>>
-) {
-  reply.header("Content-Type", "text/event-stream; charset=utf-8");
-  reply.header("Cache-Control", "no-cache");
-  reply.header("Connection", "keep-alive");
-  reply.raw.writeHead(200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
-  });
-  for (const chunk of chunks) {
-    reply.raw.write(`data: ${JSON.stringify(chunk)}\n\n`);
-  }
-  reply.raw.write("data: [DONE]\n\n");
-  reply.raw.end();
-  return reply;
 }
 
 /* ===== 模拟路由注册 ===== */
@@ -629,28 +504,36 @@ async function registerMockRoutes(app: FastifyInstance, port: number) {
     }
 
     const mode = getPortMode(port) ?? "success";
-    const body = request.body as { stream?: boolean } | undefined;
-    const isStream = body?.stream === true;
 
     /* 空回模式 */
     if (mode === "empty") {
+      const body = request.body as { stream?: boolean } | undefined;
+      const isStream = body?.stream === true;
       reply.header("x-simulated-port", String(port));
       reply.header("x-simulated-path", CHAT_PATH);
       reply.header("x-simulated-model", modelName(port));
 
       if (isStream) {
-        return sendStreamResponse(reply, emptyStreamChunks(port, requestId));
+        reply.header("Content-Type", "text/event-stream; charset=utf-8");
+        reply.header("Cache-Control", "no-cache");
+        reply.header("Connection", "keep-alive");
+        reply.raw.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        reply.raw.write("data: null\n\n");
+        reply.raw.write("data: [DONE]\n\n");
+        reply.raw.end();
+        return reply;
       }
 
       reply.header("Content-Type", "application/json; charset=utf-8");
-      return reply.code(200).send(emptyPayload(port, requestId));
+      return reply.code(200).send("null");
     }
 
     /* 成功模式 */
     if (mode === "success") {
-      if (isStream) {
-        return sendStreamResponse(reply, successStreamChunks(port, requestId));
-      }
       return reply.code(200).send(successPayload(port, requestId));
     }
 
@@ -812,15 +695,9 @@ async function main() {
     }
   }
   if (failedPorts.size > 0) {
-    const ports = state.config.ports.filter((p) => !failedPorts.has(p.port));
-    if (ports.length < MIN_PORTS) {
-      throw new Error(
-        "所有模拟端口启动失败，请检查配置端口是否被占用后重新启动。"
-      );
-    }
     const newConfig: AppConfig = {
       ...state.config,
-      ports,
+      ports: state.config.ports.filter((p) => !failedPorts.has(p.port)),
     };
     await saveConfig(newConfig);
   }
