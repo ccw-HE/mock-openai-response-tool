@@ -25,8 +25,8 @@
 
 可选返回模式：
 
-- `200 - 成功`：返回 OpenAI Chat 风格响应结构
-- `200 - 空回(null)`：返回空响应，用于测试客户端空响应处理
+- `200 - 成功`：返回 OpenAI Chat 风格响应结构，非流式和流式请求都会包含正常内容与当前系统时间
+- `200 - 空回(null)`：返回 200，响应结构正常但消息内容为 null，用于测试客户端空响应处理
 - `429 - 限流`：返回 429 错误
 - `403 - 拒绝`：返回 403 错误
 - `401 - 鉴权失败`：返回 401 错误
@@ -34,15 +34,32 @@
 - `503 - 不可用`：返回 503 错误
 - `504 - 超时`：返回 504 错误
 
-### 空回模式说明
+### 成功模式说明
 
-空回是一个返回模式，用于兼容性和异常链路测试。选择 `200 - 空回(null)` 后，端口进入空回模式，后端根据请求是否带 `stream: true` 返回不同协议内容：
+成功模式用于模拟正常可用的 OpenAI Chat Completion 响应。
 
 普通请求（不带 `stream: true`）：
 
 - HTTP 状态码：200
 - Content-Type: application/json; charset=utf-8
-- 响应体：`null`
+- 响应体：Chat Completion JSON 对象，包含 `system_time` 和 `choices[0].message.content`
+
+流式请求（带 `stream: true`）：
+
+- HTTP 状态码：200
+- Content-Type: text/event-stream; charset=utf-8
+- 响应体：OpenAI Chat Completion Chunk 风格 SSE，首个 chunk 的 `choices[0].delta.content` 是正常文本内容，并包含 `system_time`
+- 流结尾：`data: [DONE]`
+
+### 空回模式说明
+
+空回是一个返回模式，用于兼容性和异常链路测试。选择 `200 - 空回(null)` 后，端口进入空回模式。后端会保持 OpenAI Chat Completion 兼容结构，但把业务消息内容置为 null：
+
+普通请求（不带 `stream: true`）：
+
+- HTTP 状态码：200
+- Content-Type: application/json; charset=utf-8
+- 响应体：Chat Completion JSON 对象，`choices[0].message.content` 为 `null`
 
 流式请求（带 `stream: true`）：
 
@@ -51,12 +68,14 @@
 - 响应体：
 
   ```
-  data: null
+  data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":null}]}
+
+  data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
 
   data: [DONE]
   ```
 
-注意：空回不是标准 Chat Completion 响应，它的价值是让 NewAPI、SDK、调用方暴露空响应处理问题。鉴权失败时仍返回 401 错误对象，不进入空回。`/model` 和 `/v1/models` 不受空回模式影响。
+注意：空回不是成功内容响应，它的价值是让 NewAPI、SDK、调用方暴露空业务内容处理问题。鉴权失败时仍返回 401 错误对象，不进入空回。`/model` 和 `/v1/models` 不受空回模式影响。
 
 接口密钥是统一 Bearer Token，所有模拟端口共用。
 
@@ -96,6 +115,8 @@
 - 打开 http://localhost:5000
 - 保持启动终端守护，按 `Ctrl+C` 会自动执行关闭逻辑并释放端口
 
+如果配置里的部分模拟端口被占用，服务会保留能成功启动的端口并更新配置；如果所有模拟端口都启动失败，服务会直接退出并提示检查端口占用，避免控制台显示并不存在的模拟服务。
+
 关闭方式：
 
 - 在 `一键启动.bat` 的终端窗口中按 `Ctrl+C`
@@ -126,6 +147,25 @@ data/config.json
 ```
 
 重启后会保留接口密钥、端口数量和各端口的返回模式。
+
+配置读取兼容带 UTF-8 BOM 的 JSON 文件，手动用 Windows 工具编辑 `data/config.json` 后也能正常读取。
+
+## 自检命令
+
+上传或发布前建议执行：
+
+```bat
+npm test
+npm run check
+npm run build
+```
+
+其中 `npm test` 会覆盖：
+
+- `200 - 成功` 的流式响应必须返回正常 SSE chunk、内容和 `system_time`
+- `200 - 空回(null)` 的流式/非流式响应必须保持空业务内容
+- 所有模拟端口启动失败时必须退出，不能展示假端口
+- 带 UTF-8 BOM 的配置文件必须能正常读取
 
 ## 安全提醒
 
