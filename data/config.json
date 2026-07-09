@@ -3,7 +3,7 @@
   "ports": [
     {
       "port": 5001,
-      "mode": "success"
+      "mode": "rate_limit"
     },
     {
       "port": 5002,
