@@ -1,6 +1,6 @@
-﻿@echo off
+@echo off
 chcp 65001 >nul
-setlocal
+setlocal EnableExtensions
 cd /d "%~dp0"
 
 if /i "%~1"=="stop" goto stop
@@ -31,41 +31,47 @@ call npm run build
 if errorlevel 1 goto failed
 
 echo.
-echo [4/5] 后台启动 Mock API 服务...
+echo [4/5] 准备启动 Mock API 服务...
 set "SERVER=%CD%\dist\server\index.js"
-start "Mock API Server" /min cmd /d /s /c ""node" "%SERVER%""
+set "PID_FILE=%CD%\mock-api.pid"
+set "MOCK_API_PID_FILE=%PID_FILE%"
 
 echo.
-echo [5/5] 等待 WebUI 就绪...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ok=$false; for ($i=0; $i -lt 60; $i++) { try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:5000/api/health' -TimeoutSec 1 | Out-Null; $ok=$true; break } catch { Start-Sleep -Milliseconds 500 } }; if (-not $ok) { Write-Error 'WebUI 未能在预期时间内响应，请查看 Mock API Server 窗口。'; exit 1 }"
-if errorlevel 1 goto failed
+echo [5/5] 服务将在当前终端前台运行...
+start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%CD%\scripts\open-webui.ps1"
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$root=(Resolve-Path '.').Path; $server=Join-Path $root 'dist\server\index.js'; $pidFile=Join-Path $root 'mock-api.pid'; $match=Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ('*' + $server + '*') } | Sort-Object CreationDate -Descending | Select-Object -First 1; if ($match) { Set-Content -LiteralPath $pidFile -Value $match.ProcessId -Encoding ASCII; Write-Output ('服务已启动，PID: ' + $match.ProcessId) } else { Write-Error '服务已响应，但未能写入 PID'; exit 1 }"
-if errorlevel 1 goto failed
+echo.
+echo WebUI 就绪后会自动打开: http://localhost:5000
+echo 按 Ctrl+C 或直接关闭本终端窗口都会结束服务并释放端口。
+echo 也可以在另一个终端执行: 一键启动.bat stop
+echo.
+node "%SERVER%"
+set "SERVER_EXIT=%ERRORLEVEL%"
 
-start "" "http://localhost:5000"
-echo.
-echo 已打开 WebUI: http://localhost:5000
-echo.
-echo 服务正在后台运行。请保持本窗口打开。
-echo 在本窗口按 Ctrl+C 会自动关闭 Mock API 服务并释放端口。
-echo.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$root=(Resolve-Path '.').Path; $script=Join-Path $root '一键启动.bat'; Write-Host '守护中：按 Ctrl+C 关闭 Mock API 服务并退出。'; try { [Console]::TreatControlCAsInput=$true; while ($true) { if ([Console]::KeyAvailable) { $key=[Console]::ReadKey($true); if (($key.Key -eq 'C') -and (($key.Modifiers -band [ConsoleModifiers]::Control) -ne 0)) { break } }; Start-Sleep -Milliseconds 150 } } finally { try { [Console]::TreatControlCAsInput=$false } catch {}; if (Test-Path -LiteralPath $script) { $env:MOCK_API_NO_PAUSE='1'; & $script stop } else { Write-Host '未找到 一键启动.bat，请手动检查服务进程。' } }"
-exit /b 0
+if not "%SERVER_EXIT%"=="0" (
+  echo.
+  echo Mock API 服务异常退出，退出码: %SERVER_EXIT%
+  echo 请查看上方错误信息。
+  echo.
+  if not "%MOCK_API_NO_PAUSE%"=="1" pause
+)
+exit /b %SERVER_EXIT%
 
 :failed
 echo.
-echo 启动失败。请查看上方错误信息，或查看 Mock API Server 窗口。
+echo 启动失败。请查看上方错误信息。
 echo.
 pause
 exit /b 1
 
 :stop
 echo 正在关闭 Mock API 服务...
+set "PID_FILE=%CD%\mock-api.pid"
+set "SERVER=%CD%\dist\server\index.js"
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$root=(Resolve-Path '.').Path; $pidFile=Join-Path $root 'mock-api.pid'; $server=Join-Path $root 'dist\server\index.js'; $targets=@(); if (Test-Path -LiteralPath $pidFile) { $raw=(Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1); if ($raw -match '^\d+$') { $p=Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $raw) -ErrorAction SilentlyContinue; if ($p -and $p.CommandLine -like ('*' + $server + '*')) { $targets += [int]$raw } } }; if ($targets.Count -eq 0) { $matches=Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like ('*' + $server + '*') }; foreach ($m in $matches) { $targets += [int]$m.ProcessId } }; $targets=$targets | Select-Object -Unique; if ($targets.Count -eq 0) { if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force }; Write-Output '没有找到正在运行的本项目服务。'; return }; foreach ($id in $targets) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; Write-Output ('已停止 PID: ' + $id) }; if (Test-Path -LiteralPath $pidFile) { Remove-Item -LiteralPath $pidFile -Force }"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%CD%\scripts\stop-service.ps1" -PidFile "%PID_FILE%" -ProjectRoot "%CD%" -ServerEntry "%SERVER%"
 if errorlevel 1 (
-  echo 关闭时遇到错误，请检查是否有权限停止该进程。
+  echo 关闭失败。未停止无法安全确认身份的进程。
   echo.
   if "%MOCK_API_NO_PAUSE%"=="1" exit /b 1
   pause

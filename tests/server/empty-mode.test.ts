@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,6 +75,24 @@ async function getDistinctFreePort(usedPorts: Set<number>): Promise<number> {
   }
   usedPorts.add(port);
   return port;
+}
+
+async function waitForPidFile(
+  pidFile: string,
+  timeoutMs = 2_000
+): Promise<{ pid: number; startedAt: string }> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      return JSON.parse(await readFile(pidFile, "utf8")) as {
+        pid: number;
+        startedAt: string;
+      };
+    } catch {
+      await delay(50);
+    }
+  }
+  throw new Error(`Timed out waiting for PID file: ${pidFile}`);
 }
 
 async function stopServer(): Promise<void> {
@@ -248,6 +266,69 @@ test("success mode streams 200 with assistant content, system time, and DONE", a
   );
 });
 
+test("all configured error modes return their documented status codes", async () => {
+  const modes = [
+    ["rate_limit", 429],
+    ["forbidden", 403],
+    ["unauthorized", 401],
+    ["server_error", 500],
+    ["unavailable", 503],
+    ["timeout", 504],
+  ] as const;
+
+  for (const [mode, status] of modes) {
+    const updateResponse = await fetch(
+      `http://127.0.0.1:${webPort}/api/ports/${successPort}/mode`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      }
+    );
+    assert.equal(updateResponse.status, 200, mode);
+
+    const response = await fetch(
+      `http://127.0.0.1:${successPort}/v1/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: `GPT${successPort}`,
+          messages: [{ role: "user", content: "ping" }],
+        }),
+      }
+    );
+    assert.equal(response.status, status, mode);
+    const payload = await response.json();
+    assert.equal(payload.mock?.mode, mode);
+  }
+});
+
+test("invalid credentials return 401 regardless of the configured response mode", async () => {
+  const response = await fetch(
+    `http://127.0.0.1:${successPort}/v1/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer wrong-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: `GPT${successPort}`,
+        messages: [{ role: "user", content: "ping" }],
+      }),
+    }
+  );
+
+  assert.equal(response.status, 401);
+  const payload = await response.json();
+  assert.equal(payload.error?.code, "401");
+  assert.equal(payload.mock?.mode, "unauthorized");
+});
+
 test("server exits when every configured mock port fails to start", async () => {
   const tempRootForFailedStart = await mkdtemp(
     path.join(tmpdir(), "mock-failed-start-")
@@ -359,5 +440,65 @@ test("config files with a UTF-8 BOM still load configured mock ports", async () 
   } finally {
     await stopProcess(bomProcess);
     await rm(tempRootWithBom, { recursive: true, force: true });
+  }
+});
+
+test("server writes PID metadata for the process it owns", async () => {
+  const lifecycleRoot = await mkdtemp(path.join(tmpdir(), "mock-lifecycle-"));
+  const usedPorts = new Set<number>();
+  const lifecycleWebPort = await getDistinctFreePort(usedPorts);
+  const lifecycleMockPort = await getDistinctFreePort(usedPorts);
+  const pidFile = path.join(lifecycleRoot, "mock-api.pid.json");
+  let lifecycleProcess: ChildProcessWithoutNullStreams | undefined;
+  let output = "";
+
+  try {
+    await mkdir(path.join(lifecycleRoot, "data"), { recursive: true });
+    await writeFile(
+      path.join(lifecycleRoot, "data", "config.json"),
+      JSON.stringify({
+        apiKey,
+        ports: [{ port: lifecycleMockPort, mode: "success" }],
+      }),
+      "utf8"
+    );
+
+    lifecycleProcess = spawn(
+      process.execPath,
+      ["--import", tsxLoader, serverEntry],
+      {
+        cwd: lifecycleRoot,
+        env: {
+          ...process.env,
+          FORCE_COLOR: "0",
+          MOCK_WEB_PORT: String(lifecycleWebPort),
+          MOCK_API_PID_FILE: pidFile,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    lifecycleProcess.stdout.setEncoding("utf8");
+    lifecycleProcess.stderr.setEncoding("utf8");
+    lifecycleProcess.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    lifecycleProcess.stderr.on("data", (chunk) => {
+      output += chunk;
+    });
+
+    await waitForHealth(
+      lifecycleMockPort,
+      lifecycleProcess,
+      () => output,
+      4_000
+    );
+    const metadata = await waitForPidFile(pidFile);
+    assert.equal(metadata.pid, lifecycleProcess.pid);
+    assert.ok(Date.parse(metadata.startedAt), metadata.startedAt);
+
+    await stopProcess(lifecycleProcess);
+  } finally {
+    await stopProcess(lifecycleProcess);
+    await rm(lifecycleRoot, { recursive: true, force: true });
   }
 });

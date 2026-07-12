@@ -1,23 +1,44 @@
 import Fastify, {
   type FastifyInstance,
-  type FastifyRequest,
-  type FastifyReply,
 } from "fastify";
 import cors from "@fastify/cors";
 import fastifyStatic from "@fastify/static";
-import { existsSync, renameSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
+import type { ReturnMode } from "../shared/contracts.js";
+import {
+  createConfigStore,
+  type AppConfig,
+  type PortConfig,
+} from "./config-store.js";
+import { PortManager } from "./port-manager.js";
+import { RequestLogStore } from "./request-log-store.js";
+import {
+  removeProcessMetadata,
+  writeProcessMetadata,
+} from "./process-lifecycle.js";
+import { registerMockRoutes } from "./mock-routes.js";
+import {
+  CHAT_PATH,
+  DOCKER_HOST,
+  endpointSet,
+  endpointUrl,
+  isValidMode,
+  LOCAL_HOST,
+  MODEL_PATH,
+  modelName,
+  modeToStatus,
+  now,
+  OPENAI_API_BASE_PATH,
+  OPENAI_MODELS_PATH,
+  RETURN_MODES,
+  STATUS_TO_MODE,
+} from "./mock-protocol.js";
 
 const projectRoot = process.cwd();
 const configPath = path.join(projectRoot, "data", "config.json");
 const webDistPath = path.join(projectRoot, "dist", "web");
-const LOCAL_HOST = "localhost";
-const DOCKER_HOST = "host.docker.internal";
-const OPENAI_API_BASE_PATH = "/v1";
-const CHAT_PATH = "/v1/chat/completions";
-const MODEL_PATH = "/model";
-const OPENAI_MODELS_PATH = "/v1/models";
+const pidFilePath = process.env.MOCK_API_PID_FILE?.trim() || undefined;
 const WEB_PORT = readPortEnv("MOCK_WEB_PORT", 5000);
 const DEFAULT_PORTS = [5001, 5002, 5003] as const;
 
@@ -36,114 +57,58 @@ const MAX_PORTS = 12;
 const PORT_RANGE_MIN = 1024;
 const PORT_RANGE_MAX = 65535;
 
-/* ===== 返回模式定义 ===== */
-
-type ReturnMode =
-  | "success"
-  | "empty"
-  | "rate_limit"
-  | "forbidden"
-  | "unauthorized"
-  | "server_error"
-  | "unavailable"
-  | "timeout";
-
-const RETURN_MODES: Array<{ mode: ReturnMode; status: number; label: string }> =
-  [
-    { mode: "success", status: 200, label: "200 - 成功" },
-    { mode: "empty", status: 200, label: "200 - 空回(null)" },
-    { mode: "rate_limit", status: 429, label: "429 - 限流" },
-    { mode: "forbidden", status: 403, label: "403 - 拒绝" },
-    { mode: "unauthorized", status: 401, label: "401 - 鉴权失败" },
-    { mode: "server_error", status: 500, label: "500 - 服务错误" },
-    { mode: "unavailable", status: 503, label: "503 - 不可用" },
-    { mode: "timeout", status: 504, label: "504 - 超时" },
-  ];
-
-const STATUS_TO_MODE: Record<number, ReturnMode> = {
-  200: "success",
-  429: "rate_limit",
-  403: "forbidden",
-  401: "unauthorized",
-  500: "server_error",
-  503: "unavailable",
-  504: "timeout",
-};
-
-function modeToStatus(mode: ReturnMode): number {
-  const entry = RETURN_MODES.find((m) => m.mode === mode);
-  return entry ? entry.status : 200;
-}
-
 /* ===== 类型定义 ===== */
-
-type PortConfig = { port: number; mode: ReturnMode };
-type AppConfig = { apiKey: string; ports: PortConfig[] };
-type RequestLogEntry = {
-  id: string;
-  isoTime: string;
-  port: number;
-  method: string;
-  path: string;
-  status: number;
-  mode: ReturnMode | "unknown";
-};
-
-type RuntimeState = {
-  config: AppConfig;
-  updatedAt: string;
-};
 
 const defaultConfig: AppConfig = {
   apiKey: "sk-mock-local-test",
   ports: DEFAULT_PORTS.map((port) => ({ port, mode: "success" as ReturnMode })),
 };
 
-const state: RuntimeState = {
-  config: structuredClone(defaultConfig),
-  updatedAt: new Date().toISOString(),
-};
-const requestLogs: RequestLogEntry[] = [];
+const configStore = createConfigStore({
+  configPath,
+  defaultConfig,
+  webPort: WEB_PORT,
+  minPorts: MIN_PORTS,
+  maxPorts: MAX_PORTS,
+  portRangeMin: PORT_RANGE_MIN,
+  portRangeMax: PORT_RANGE_MAX,
+  statusToMode: STATUS_TO_MODE,
+  isValidMode,
+});
+const { state } = configStore;
+const requestLogStore = new RequestLogStore();
+
+process.once("exit", () => removeProcessMetadata(pidFilePath));
 
 /* ===== 端口生命周期管理器 ===== */
 
-const mockServers = new Map<number, FastifyInstance>();
 let webServer: FastifyInstance | null = null;
 
-async function startServer(port: number): Promise<void> {
-  if (mockServers.has(port)) return;
-  if (port === WEB_PORT)
-    throw new Error(`端口 ${port} 是控制台端口，不可用作模拟端口`);
-  if (port < PORT_RANGE_MIN || port > PORT_RANGE_MAX)
-    throw new Error(
-      `端口 ${port} 不在允许范围 ${PORT_RANGE_MIN}-${PORT_RANGE_MAX} 内`
-    );
+const portManager = new PortManager({
+  webPort: WEB_PORT,
+  portRangeMin: PORT_RANGE_MIN,
+  portRangeMax: PORT_RANGE_MAX,
+  defaultStartPort: DEFAULT_PORTS[DEFAULT_PORTS.length - 1] + 1,
+  createServer: async (port) => {
+    const app = Fastify({ logger: false });
+    await registerMockRoutes(app, port, {
+      getApiKey: () => state.config.apiKey,
+      getMode: getPortMode,
+      requestLogs: requestLogStore,
+    });
+    try {
+      await app.listen({ port, host: "0.0.0.0" });
+      return app;
+    } catch (error) {
+      await app.close();
+      throw error;
+    }
+  },
+});
 
-  const app = Fastify({ logger: false });
-  await registerMockRoutes(app, port);
-  try {
-    await app.listen({ port, host: "0.0.0.0" });
-  } catch (err) {
-    await app.close();
-    throw err;
-  }
-  mockServers.set(port, app);
-}
-
-async function stopServer(port: number): Promise<void> {
-  const app = mockServers.get(port);
-  if (!app) return;
-  try {
-    await app.close();
-  } finally {
-    mockServers.delete(port);
-  }
-}
-
-async function stopAllMockServers(): Promise<void> {
-  const ports = Array.from(mockServers.keys());
-  await Promise.all(ports.map((p) => stopServer(p)));
-}
+const startServer = (port: number) => portManager.start(port);
+const stopServer = (port: number) => portManager.stop(port);
+const stopAllMockServers = () => portManager.stopAll();
 
 /* ===== 端口操作异步锁（串行化并发端口操作） ===== */
 
@@ -158,154 +123,53 @@ async function withPortLock<T>(fn: () => Promise<T>): Promise<T> {
   return run as Promise<T>;
 }
 
-function findNextAvailablePort(): number {
-  const usedPorts = new Set(mockServers.keys());
-  usedPorts.add(WEB_PORT);
-  state.config.ports.forEach((p) => usedPorts.add(p.port));
-  let candidate = DEFAULT_PORTS[DEFAULT_PORTS.length - 1] + 1;
-  while (usedPorts.has(candidate) && candidate <= PORT_RANGE_MAX) {
-    candidate++;
-  }
-  if (candidate > PORT_RANGE_MAX) {
-    candidate = PORT_RANGE_MIN;
-    while (usedPorts.has(candidate) && candidate <= PORT_RANGE_MAX) {
-      candidate++;
-    }
-  }
-  if (candidate > PORT_RANGE_MAX) throw new Error("没有可用端口");
-  return candidate;
-}
-
-/* ===== 工具函数 ===== */
-
-function now() {
-  const date = new Date();
-  return {
-    iso: date.toISOString(),
-    local: date.toLocaleString("zh-CN", { hour12: false }),
-    unixMs: date.getTime(),
-  };
-}
-
-function modelName(port: number) {
-  return `GPT${port}`;
-}
-
-function endpointUrl(host: string, port: number, routePath: string) {
-  return `http://${host}:${port}${routePath}`;
-}
-
-function endpointSet(host: string, port: number) {
-  return {
-    baseUrl: endpointUrl(host, port, OPENAI_API_BASE_PATH),
-    chatUrl: endpointUrl(host, port, CHAT_PATH),
-    modelUrl: endpointUrl(host, port, MODEL_PATH),
-    openaiModelsUrl: endpointUrl(host, port, OPENAI_MODELS_PATH),
-  };
-}
-
-function isValidMode(value: unknown): value is ReturnMode {
-  return (
-    typeof value === "string" && RETURN_MODES.some((m) => m.mode === value)
+function findNextAvailablePort(additionalUsedPorts: ReadonlySet<number> = new Set()): number {
+  return portManager.findNextAvailablePort(
+    state.config.ports.map((item) => item.port),
+    additionalUsedPorts
   );
 }
 
-/* ===== 配置兼容迁移 ===== */
+const normalizeConfig = configStore.normalize;
+const loadConfig = configStore.load;
+const saveConfig = configStore.save;
 
-function dedupAndValidatePorts(ports: PortConfig[]): PortConfig[] {
-  const seen = new Set<number>();
-  const result: PortConfig[] = [];
-  for (const p of ports) {
-    if (p.port === WEB_PORT) continue;
-    if (p.port < PORT_RANGE_MIN || p.port > PORT_RANGE_MAX) continue;
-    if (seen.has(p.port)) continue;
-    seen.add(p.port);
-    result.push(p);
-  }
-  return result.slice(0, MAX_PORTS);
-}
+async function applyConfig(config: Partial<AppConfig>): Promise<void> {
+  const nextConfig = normalizeConfig(config);
+  const oldPorts = new Set(state.config.ports.map((item) => item.port));
+  const newPorts = new Set(nextConfig.ports.map((item) => item.port));
+  const startedPorts: number[] = [];
+  const stoppedPorts: number[] = [];
 
-function normalizeConfig(input: Partial<AppConfig> | undefined): AppConfig {
-  const next = structuredClone(defaultConfig);
-
-  if (typeof input?.apiKey === "string" && input.apiKey.trim()) {
-    next.apiKey = input.apiKey.trim();
-  }
-
-  const ports = input?.ports as unknown;
-
-  if (Array.isArray(ports)) {
-    const rawPorts = ports as Array<{
-      port?: number;
-      mode?: string;
-      status?: number;
-    }>;
-    const mapped = rawPorts
-      .filter(
-        (p) =>
-          typeof p?.port === "number" &&
-          (isValidMode(p.mode) || typeof p.status === "number")
-      )
-      .map((p) => {
-        if (isValidMode(p.mode)) {
-          return { port: p.port as number, mode: p.mode };
-        }
-        const mapped = STATUS_TO_MODE[p.status as number];
-        return {
-          port: p.port as number,
-          mode: mapped ?? ("success" as ReturnMode),
-        };
-      });
-    next.ports = dedupAndValidatePorts(mapped);
-  } else if (ports && typeof ports === "object") {
-    const oldPorts = ports as Record<
-      string,
-      { port: number; status?: number; mode?: string }
-    >;
-    const mapped = Object.values(oldPorts)
-      .filter((p) => p && typeof p.port === "number")
-      .map((p) => {
-        if (isValidMode(p.mode)) {
-          return { port: p.port, mode: p.mode };
-        }
-        const mode = STATUS_TO_MODE[p.status as number] ?? "success";
-        return { port: p.port, mode: mode as ReturnMode };
-      });
-    next.ports = dedupAndValidatePorts(mapped);
-  }
-
-  if (next.ports.length < MIN_PORTS) {
-    next.ports = structuredClone(defaultConfig.ports);
-  }
-
-  return next;
-}
-
-/* ===== 配置读写 ===== */
-
-async function loadConfig() {
-  await mkdir(path.dirname(configPath), { recursive: true });
-  if (!existsSync(configPath)) {
-    await saveConfig(defaultConfig);
-    return;
-  }
-  const raw = await readFile(configPath, "utf8");
   try {
-    const jsonText = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-    state.config = normalizeConfig(JSON.parse(jsonText) as Partial<AppConfig>);
-  } catch (err) {
-    console.warn(`配置文件解析失败，回退默认配置：${(err as Error).message}`);
-    state.config = structuredClone(defaultConfig);
-  }
-  state.updatedAt = new Date().toISOString();
-}
+    for (const item of nextConfig.ports) {
+      if (!oldPorts.has(item.port)) {
+        await startServer(item.port);
+        startedPorts.push(item.port);
+      }
+    }
 
-async function saveConfig(config: Partial<AppConfig>) {
-  state.config = normalizeConfig(config);
-  state.updatedAt = new Date().toISOString();
-  const tmpPath = `${configPath}.tmp`;
-  await writeFile(tmpPath, JSON.stringify(state.config, null, 2), "utf8");
-  renameSync(tmpPath, configPath);
+    for (const item of state.config.ports) {
+      if (!newPorts.has(item.port)) {
+        await stopServer(item.port);
+        stoppedPorts.push(item.port);
+      }
+    }
+
+    await saveConfig(nextConfig);
+  } catch (error) {
+    await Promise.allSettled(startedPorts.map((port) => stopServer(port)));
+    for (const port of stoppedPorts) {
+      try {
+        await startServer(port);
+      } catch (rollbackError) {
+        console.error(
+          `端口 ${port} 回滚启动失败：${(rollbackError as Error).message}`
+        );
+      }
+    }
+    throw error;
+  }
 }
 
 /* ===== 配置视图 ===== */
@@ -337,339 +201,8 @@ function configView() {
   };
 }
 
-/* ===== 鉴权 ===== */
-
-function authOk(header: string | undefined) {
-  if (typeof header !== "string") return false;
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  if (!match) return false;
-  return match[1] === state.config.apiKey;
-}
-
-/* ===== 响应载荷 ===== */
-
-function errorMessage(mode: ReturnMode): string {
-  const messages: Record<Exclude<ReturnMode, "success" | "empty">, string> = {
-    rate_limit: "Rate limit reached for mock endpoint.",
-    forbidden: "The mock endpoint refused this request.",
-    unauthorized: "Missing or invalid mock API key.",
-    server_error: "Mock internal server error.",
-    unavailable: "Mock service temporarily unavailable.",
-    timeout: "Mock upstream timeout.",
-  };
-  return messages[mode as Exclude<ReturnMode, "success" | "empty">];
-}
-
-function successPayload(port: number, requestId: string) {
-  const time = now();
-  return {
-    id: `chatcmpl_mock_${port}_${time.unixMs}`,
-    object: "chat.completion",
-    created: Math.floor(time.unixMs / 1000),
-    model: modelName(port),
-    system_time: time,
-    mock: { port, mode: "success", path: CHAT_PATH, request_id: requestId },
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: "assistant",
-          content: `mock success from port ${port} at ${time.local}`,
-        },
-        finish_reason: "stop",
-      },
-    ],
-    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-  };
-}
-
-function successStreamChunks(port: number, requestId: string) {
-  const time = now();
-  const base = {
-    id: `chatcmpl_mock_${port}_${time.unixMs}`,
-    object: "chat.completion.chunk",
-    created: Math.floor(time.unixMs / 1000),
-    model: modelName(port),
-    system_time: time,
-    mock: { port, mode: "success", path: CHAT_PATH, request_id: requestId },
-  };
-
-  return [
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: {
-            role: "assistant",
-            content: `mock success from port ${port} at ${time.local}`,
-          },
-          finish_reason: null,
-        },
-      ],
-    },
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: {},
-          finish_reason: "stop",
-        },
-      ],
-    },
-  ];
-}
-
-function emptyPayload(port: number, requestId: string) {
-  const time = now();
-  return {
-    id: `chatcmpl_mock_empty_${port}_${time.unixMs}`,
-    object: "chat.completion",
-    created: Math.floor(time.unixMs / 1000),
-    model: modelName(port),
-    system_time: time,
-    mock: { port, mode: "empty", path: CHAT_PATH, request_id: requestId },
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-        },
-        finish_reason: "stop",
-      },
-    ],
-    usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
-  };
-}
-
-function emptyStreamChunks(port: number, requestId: string) {
-  const time = now();
-  const base = {
-    id: `chatcmpl_mock_empty_${port}_${time.unixMs}`,
-    object: "chat.completion.chunk",
-    created: Math.floor(time.unixMs / 1000),
-    model: modelName(port),
-    system_time: time,
-    mock: { port, mode: "empty", path: CHAT_PATH, request_id: requestId },
-  };
-
-  return [
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: { role: "assistant", content: null },
-          finish_reason: null,
-        },
-      ],
-    },
-    {
-      ...base,
-      choices: [
-        {
-          index: 0,
-          delta: {},
-          finish_reason: "stop",
-        },
-      ],
-    },
-  ];
-}
-
-function modelListPayload(
-  port: number,
-  requestId: string,
-  requestPath: string
-) {
-  const time = now();
-  return {
-    object: "list",
-    data: [
-      {
-        id: modelName(port),
-        object: "model",
-        created: Math.floor(time.unixMs / 1000),
-        owned_by: "mock-api-response-tool",
-      },
-    ],
-    system_time: time,
-    mock: {
-      port,
-      path: requestPath,
-      model_path: MODEL_PATH,
-      openai_compatible_path: OPENAI_MODELS_PATH,
-      request_id: requestId,
-    },
-  };
-}
-
-function errorPayload(
-  port: number,
-  mode: ReturnMode,
-  requestId: string,
-  requestPath = CHAT_PATH
-) {
-  const time = now();
-  const status = modeToStatus(mode);
-  return {
-    error: {
-      message: errorMessage(mode),
-      type: "mock_error",
-      code: String(status),
-    },
-    system_time: time,
-    mock: { port, mode, status, path: requestPath, request_id: requestId },
-  };
-}
-
-function createRequestId() {
-  return `mock-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
 function getPortMode(port: number): ReturnMode | undefined {
   return state.config.ports.find((p) => p.port === port)?.mode;
-}
-
-function addRequestLog(entry: Omit<RequestLogEntry, "id">) {
-  requestLogs.unshift({
-    ...entry,
-    id: `log-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-  });
-  requestLogs.splice(10);
-}
-
-function sendStreamResponse(
-  reply: FastifyReply,
-  chunks: Array<Record<string, unknown>>
-) {
-  reply.header("Content-Type", "text/event-stream; charset=utf-8");
-  reply.header("Cache-Control", "no-cache");
-  reply.header("Connection", "keep-alive");
-  reply.raw.writeHead(200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
-  });
-  for (const chunk of chunks) {
-    reply.raw.write(`data: ${JSON.stringify(chunk)}\n\n`);
-  }
-  reply.raw.write("data: [DONE]\n\n");
-  reply.raw.end();
-  return reply;
-}
-
-/* ===== 模拟路由注册 ===== */
-
-async function registerMockRoutes(app: FastifyInstance, port: number) {
-  await app.register(cors, { origin: true });
-
-  app.addHook("onResponse", async (request, reply) => {
-    if (request.url === "/health") return;
-    addRequestLog({
-      isoTime: new Date().toISOString(),
-      port,
-      method: request.method,
-      path: request.url,
-      status: reply.statusCode,
-      mode: getPortMode(port) ?? "unknown",
-    });
-  });
-
-  app.get("/health", async () => {
-    const mode = getPortMode(port) ?? "success";
-    return {
-      ok: true,
-      port,
-      mode,
-      status: modeToStatus(mode),
-      model: modelName(port),
-      time: now(),
-    };
-  });
-
-  async function handleModels(
-    request: FastifyRequest,
-    reply: FastifyReply,
-    requestPath: string
-  ) {
-    const requestId = createRequestId();
-    reply.header("x-request-id", requestId);
-    reply.header("x-mock-port", String(port));
-    reply.header("x-mock-model", modelName(port));
-
-    if (!authOk(request.headers.authorization)) {
-      return reply
-        .code(401)
-        .send(errorPayload(port, "unauthorized", requestId, requestPath));
-    }
-    return reply.send(modelListPayload(port, requestId, requestPath));
-  }
-
-  app.get(MODEL_PATH, (request, reply) =>
-    handleModels(request, reply, MODEL_PATH)
-  );
-  app.get(OPENAI_MODELS_PATH, (request, reply) =>
-    handleModels(request, reply, OPENAI_MODELS_PATH)
-  );
-
-  app.post(CHAT_PATH, async (request, reply) => {
-    const requestId = createRequestId();
-    reply.header("x-request-id", requestId);
-    reply.header("x-mock-port", String(port));
-    reply.header("x-mock-path", CHAT_PATH);
-    reply.header("x-mock-model", modelName(port));
-
-    if (!authOk(request.headers.authorization)) {
-      return reply
-        .code(401)
-        .send(errorPayload(port, "unauthorized", requestId));
-    }
-
-    const mode = getPortMode(port) ?? "success";
-    const body = request.body as { stream?: boolean } | undefined;
-    const isStream = body?.stream === true;
-
-    /* 空回模式 */
-    if (mode === "empty") {
-      reply.header("x-simulated-port", String(port));
-      reply.header("x-simulated-path", CHAT_PATH);
-      reply.header("x-simulated-model", modelName(port));
-
-      if (isStream) {
-        return sendStreamResponse(reply, emptyStreamChunks(port, requestId));
-      }
-
-      reply.header("Content-Type", "application/json; charset=utf-8");
-      return reply.code(200).send(emptyPayload(port, requestId));
-    }
-
-    /* 成功模式 */
-    if (mode === "success") {
-      if (isStream) {
-        return sendStreamResponse(reply, successStreamChunks(port, requestId));
-      }
-      return reply.code(200).send(successPayload(port, requestId));
-    }
-
-    /* 错误模式 */
-    const status = modeToStatus(mode);
-    return reply.code(status).send(errorPayload(port, mode, requestId));
-  });
-
-  app.setNotFoundHandler(async (request, reply) => {
-    return reply.code(404).send({
-      error: {
-        message: `Only POST ${CHAT_PATH}, GET ${MODEL_PATH}, and GET ${OPENAI_MODELS_PATH} are supported.`,
-        type: "not_found",
-        code: "404",
-      },
-      system_time: now(),
-      mock: { port, path: request.url },
-    });
-  });
 }
 
 /* ===== Web 服务器 ===== */
@@ -681,32 +214,58 @@ async function createWebServer() {
   app.get("/api/config", async () => configView());
 
   app.get("/api/request-logs", async () => ({
-    logs: requestLogs,
+    logs: requestLogStore.list(),
   }));
+
+  app.delete("/api/request-logs", async () => {
+    return { logs: requestLogStore.clear() };
+  });
 
   app.put("/api/config", async (request, reply) => {
     return withPortLock(async () => {
       const body = request.body as Partial<AppConfig>;
-      const oldPorts = new Set(state.config.ports.map((p) => p.port));
-      await saveConfig(body);
-      const newPorts = new Set(state.config.ports.map((p) => p.port));
+      try {
+        await applyConfig(body);
+      } catch (error) {
+        return reply.code(409).send({
+          error: `配置未保存：${(error as Error).message}`,
+        });
+      }
+      return reply.send(configView());
+    });
+  });
 
-      /* 停止已移除的端口 */
-      for (const port of oldPorts) {
-        if (!newPorts.has(port)) {
-          await stopServer(port);
-        }
+  app.patch("/api/config/api-key", async (request, reply) => {
+    return withPortLock(async () => {
+      const body = request.body as { apiKey?: unknown } | undefined;
+      if (typeof body?.apiKey !== "string" || !body.apiKey.trim()) {
+        return reply.code(400).send({ error: "接口密钥不能为空" });
       }
-      /* 启动新增的端口 */
-      for (const p of state.config.ports) {
-        if (!oldPorts.has(p.port)) {
-          try {
-            await startServer(p.port);
-          } catch (err) {
-            console.error(`端口 ${p.port} 启动失败：${(err as Error).message}`);
-          }
-        }
+      await saveConfig({ ...state.config, apiKey: body.apiKey });
+      return reply.send(configView());
+    });
+  });
+
+  app.patch("/api/ports/:port/mode", async (request, reply) => {
+    return withPortLock(async () => {
+      const port = Number((request.params as { port: string }).port);
+      const body = request.body as { mode?: unknown } | undefined;
+      const mode = body?.mode;
+      if (!Number.isInteger(port)) {
+        return reply.code(400).send({ error: "无效的端口号" });
       }
+      if (!isValidMode(mode)) {
+        return reply.code(400).send({ error: "无效的返回模式" });
+      }
+      if (!state.config.ports.some((item) => item.port === port)) {
+        return reply.code(404).send({ error: `端口 ${port} 不在配置中` });
+      }
+      await saveConfig({
+        ...state.config,
+        ports: state.config.ports.map((item) =>
+          item.port === port ? { ...item, mode } : item
+        ),
+      });
       return reply.send(configView());
     });
   });
@@ -719,21 +278,40 @@ async function createWebServer() {
           .send({ error: `已达到最大端口数量 ${MAX_PORTS}` });
       }
 
-      const port = findNextAvailablePort();
+      const unavailablePorts = new Set<number>();
+      let port = 0;
+      let lastError: Error | undefined;
 
-      try {
-        await startServer(port);
-      } catch (err) {
-        return reply
-          .code(409)
-          .send({ error: `端口 ${port} 启动失败：${(err as Error).message}` });
+      while (unavailablePorts.size <= PORT_RANGE_MAX - PORT_RANGE_MIN) {
+        const candidate = findNextAvailablePort(unavailablePorts);
+        try {
+          await startServer(candidate);
+          port = candidate;
+          break;
+        } catch (error) {
+          lastError = error as Error;
+          unavailablePorts.add(candidate);
+        }
+      }
+
+      if (!port) {
+        return reply.code(409).send({
+          error: `没有可启动的端口：${lastError?.message ?? "端口不可用"}`,
+        });
       }
 
       const newConfig: AppConfig = {
         ...state.config,
         ports: [...state.config.ports, { port, mode: "success" as ReturnMode }],
       };
-      await saveConfig(newConfig);
+      try {
+        await saveConfig(newConfig);
+      } catch (error) {
+        await stopServer(port);
+        return reply.code(500).send({
+          error: `端口已回滚，配置保存失败：${(error as Error).message}`,
+        });
+      }
       return reply.send(configView());
     });
   });
@@ -828,6 +406,7 @@ async function main() {
   /* 启动控制台 */
   webServer = await createWebServer();
   await webServer.listen({ port: WEB_PORT, host: "0.0.0.0" });
+  await writeProcessMetadata(pidFilePath);
 
   console.log(`控制台: http://localhost:${WEB_PORT}`);
   for (const portConfig of state.config.ports) {
@@ -852,6 +431,7 @@ async function main() {
     } catch (err) {
       console.error(`停止控制台时出错：${(err as Error).message}`);
     }
+    removeProcessMetadata(pidFilePath);
     process.exit(0);
   };
   process.on("SIGINT", shutdown);
@@ -860,5 +440,6 @@ async function main() {
 
 main().catch((error) => {
   console.error(error);
+  removeProcessMetadata(pidFilePath);
   process.exit(1);
 });

@@ -8,7 +8,8 @@
     "test": "node --import tsx --test tests/**/*.test.ts",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/index.js",
-    "check": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
+    "check": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "verify": "npm test && npm run check && npm run build"
   },
   "dependencies": {
     "@fastify/cors": "^11.1.0",
