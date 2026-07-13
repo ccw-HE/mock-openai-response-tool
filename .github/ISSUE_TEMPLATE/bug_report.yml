@@ -1,0 +1,50 @@
+name: Bug 报告
+description: 报告可以稳定复现的问题
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 感谢反馈。安全漏洞请使用私密漏洞报告，不要在此公开。
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+      placeholder: v1.0.0 或提交哈希
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 请说明预期行为和实际行为。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 启动项目
+        2. 选择返回模式
+        3. 发送请求
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      placeholder: Windows 11、Node.js 22、Docker Desktop
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 请删除接口密钥和其他敏感信息后再提交。
+      render: shell

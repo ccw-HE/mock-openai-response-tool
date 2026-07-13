@@ -1,7 +1,21 @@
 {
   "name": "mock-openai-response-tool",
   "version": "1.0.0",
+  "description": "本地 OpenAI 兼容 API 响应模拟与 Web 控制台",
   "private": true,
+  "license": "MIT",
+  "author": "ccw-HE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ccw-HE/mock-openai-response-tool.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ccw-HE/mock-openai-response-tool/issues"
+  },
+  "homepage": "https://github.com/ccw-HE/mock-openai-response-tool#readme",
+  "engines": {
+    "node": ">=20"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx src/server/index.ts",

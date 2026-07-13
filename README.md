@@ -1,5 +1,9 @@
 # 模拟接口响应控制台
 
+[![CI](https://github.com/ccw-HE/mock-openai-response-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/ccw-HE/mock-openai-response-tool/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ccw-HE/mock-openai-response-tool)](https://github.com/ccw-HE/mock-openai-response-tool/releases)
+[![License](https://img.shields.io/github/license/ccw-HE/mock-openai-response-tool)](LICENSE)
+
 这是一个本地运行的轻量模拟工具，用来稳定模拟 OpenAI Chat API 返回结果。它会启动一个网页控制台和多个相互独立的模拟端口。
 
 ## 环境要求
@@ -202,3 +206,13 @@ npm run verify
 ## 安全提醒
 
 网页控制台只监听 `127.0.0.1`，只能从本机访问。模拟端口为了支持 Docker 连接会监听所有网络接口，请使用测试密钥，并通过系统防火墙限制不可信网络访问。不要把本工具直接暴露到公网。
+
+安全问题请通过 [GitHub 私密漏洞报告](https://github.com/ccw-HE/mock-openai-response-tool/security/advisories/new) 提交，不要在公开 Issue 中披露漏洞细节。
+
+## 参与贡献
+
+欢迎提交问题和改进建议。开始修改前请阅读 [贡献指南](CONTRIBUTING.md)，提交前运行 `npm run verify`。
+
+## 许可证
+
+本项目使用 [MIT License](LICENSE)。
