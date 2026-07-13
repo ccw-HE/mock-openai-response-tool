@@ -19,7 +19,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx src/server/index.ts",
-    "test": "node --import tsx --test tests/**/*.test.ts",
+    "test": "node --import tsx --test tests/server/control-api.test.ts tests/server/empty-mode.test.ts tests/server/process-lifecycle.test.ts tests/server/request-log-store.test.ts tests/web/api.test.ts tests/web/ui-model.test.ts",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/index.js",
     "check": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
