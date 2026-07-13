@@ -57,6 +57,13 @@ export function fetchConfig(): Promise<ConfigView> {
   return requestJson("/api/config");
 }
 
+export function fetchHealth(
+  url = "/api/health",
+  signal?: AbortSignal
+): Promise<{ ok: boolean }> {
+  return requestJson(url, { signal }, { timeoutMs: 3_000 });
+}
+
 export async function fetchRequestLogs(
   signal?: AbortSignal
 ): Promise<RequestLogEntry[]> {

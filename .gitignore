@@ -2,3 +2,6 @@ node_modules/
 dist/
 mock-api.pid
 .snow/
+_codex_screenshots/
+.agents/
+*.log

@@ -1,7 +1,6 @@
 import Fastify, {
   type FastifyInstance,
 } from "fastify";
-import cors from "@fastify/cors";
 import fastifyStatic from "@fastify/static";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -209,7 +208,6 @@ function getPortMode(port: number): ReturnMode | undefined {
 
 async function createWebServer() {
   const app = Fastify({ logger: false });
-  await app.register(cors, { origin: true });
 
   app.get("/api/config", async () => configView());
 
@@ -350,7 +348,6 @@ async function createWebServer() {
   app.get("/api/health", async () => ({
     ok: true,
     time: now(),
-    config: configView(),
   }));
 
   if (existsSync(webDistPath)) {
@@ -405,7 +402,7 @@ async function main() {
 
   /* 启动控制台 */
   webServer = await createWebServer();
-  await webServer.listen({ port: WEB_PORT, host: "0.0.0.0" });
+  await webServer.listen({ port: WEB_PORT, host: "127.0.0.1" });
   await writeProcessMetadata(pidFilePath);
 
   console.log(`控制台: http://localhost:${WEB_PORT}`);

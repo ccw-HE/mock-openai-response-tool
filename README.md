@@ -97,12 +97,12 @@
 - Docker 容器内: `http://host.docker.internal:5001/model`
 - OpenAI 兼容: `http://localhost:5001/v1/models`
 
-## 一键启动
+## Windows 启动
 
 双击根目录下的：
 
 ```bat
-一键启动.bat
+Start.bat
 ```
 
 启动脚本会：
@@ -119,9 +119,9 @@
 
 关闭方式：
 
-- 在 `一键启动.bat` 的终端窗口中按 `Ctrl+C`
+- 在 `Start.bat` 的终端窗口中按 `Ctrl+C`
 - 直接关闭该终端窗口
-- 或在命令行执行 `一键启动.bat stop`
+- 或在命令行执行 `Start.bat stop`
 
 按 `Ctrl+C` 或直接关闭窗口时，Node 会随当前控制台结束。单独执行 `stop` 时，脚本会读取 `mock-api.pid`，并联合校验 PID、进程名、启动时间和项目路径后再停止服务；校验不一致时会拒绝结束进程。
 

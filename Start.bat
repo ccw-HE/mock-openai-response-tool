@@ -43,7 +43,7 @@ start "" /b powershell -NoProfile -ExecutionPolicy Bypass -File "%CD%\scripts\op
 echo.
 echo WebUI 就绪后会自动打开: http://localhost:5000
 echo 按 Ctrl+C 或直接关闭本终端窗口都会结束服务并释放端口。
-echo 也可以在另一个终端执行: 一键启动.bat stop
+echo 也可以在另一个终端执行: Start.bat stop
 echo.
 node "%SERVER%"
 set "SERVER_EXIT=%ERRORLEVEL%"

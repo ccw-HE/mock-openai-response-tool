@@ -2,14 +2,56 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ConnectionStatus } from "../../src/web/components/ConnectionStatus.tsx";
 import { ModeStatus } from "../../src/web/components/ModeStatus.tsx";
 import {
+  advanceConnectionState,
   buildConnectionConfig,
   createSingleFlightGuard,
   formatLogTime,
   runPortModeUpdate,
   shouldPollLogs,
 } from "../../src/web/ui-model.ts";
+
+test("heartbeat failures progress from reconnecting to disconnected and recover", () => {
+  let snapshot = advanceConnectionState(
+    { state: "checking", failures: 0 },
+    true
+  );
+  assert.deepEqual(snapshot, { state: "connected", failures: 0 });
+
+  snapshot = advanceConnectionState(snapshot, false);
+  assert.deepEqual(snapshot, { state: "reconnecting", failures: 1 });
+
+  snapshot = advanceConnectionState(snapshot, false);
+  assert.deepEqual(snapshot, { state: "reconnecting", failures: 2 });
+
+  snapshot = advanceConnectionState(snapshot, false);
+  assert.deepEqual(snapshot, { state: "disconnected", failures: 3 });
+
+  snapshot = advanceConnectionState(snapshot, false);
+  assert.deepEqual(snapshot, { state: "disconnected", failures: 3 });
+
+  snapshot = advanceConnectionState(snapshot, true);
+  assert.deepEqual(snapshot, { state: "connected", failures: 0 });
+});
+
+test("connection status renders all heartbeat states with compact copy", () => {
+  const cases = [
+    ["checking", "connection-status-checking", "检测连接"],
+    ["connected", "connection-status-connected", "连接正常"],
+    ["reconnecting", "connection-status-reconnecting", "中断重连"],
+    ["disconnected", "connection-status-disconnected", "连接断开"],
+  ] as const;
+
+  for (const [state, className, label] of cases) {
+    const html = renderToStaticMarkup(
+      createElement(ConnectionStatus, { state })
+    );
+    assert.match(html, new RegExp(className));
+    assert.match(html, new RegExp(label));
+  }
+});
 
 test("success and empty modes render different icons, tones, and labels", () => {
   const success = renderToStaticMarkup(

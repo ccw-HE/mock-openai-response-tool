@@ -1,5 +1,31 @@
 import type { ReturnMode } from "../shared/contracts";
 
+export type ConnectionState =
+  | "checking"
+  | "connected"
+  | "reconnecting"
+  | "disconnected";
+
+export type ConnectionSnapshot = {
+  state: ConnectionState;
+  failures: number;
+};
+
+export function advanceConnectionState(
+  snapshot: ConnectionSnapshot,
+  heartbeatOk: boolean
+): ConnectionSnapshot {
+  if (heartbeatOk) {
+    return { state: "connected", failures: 0 };
+  }
+
+  const failures = Math.min(snapshot.failures + 1, 3);
+  return {
+    state: failures >= 3 ? "disconnected" : "reconnecting",
+    failures,
+  };
+}
+
 export async function runPortModeUpdate({
   nextMode,
   previousMode,

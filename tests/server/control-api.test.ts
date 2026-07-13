@@ -189,6 +189,28 @@ test("request logs expose mode and duration and can be cleared", async () => {
   assert.deepEqual(cleared.logs, []);
 });
 
+test("control API does not opt into cross-origin access", async () => {
+  const response = await fetch(
+    `http://127.0.0.1:${webPort}/api/config`,
+    { headers: { Origin: "https://evil.example" } }
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("access-control-allow-origin"), null);
+});
+
+test("control health response does not expose configuration", async () => {
+  const response = await fetch(
+    `http://127.0.0.1:${webPort}/api/health`
+  );
+  assert.equal(response.status, 200);
+
+  const payload = await response.json() as Record<string, unknown>;
+  assert.equal(payload.ok, true);
+  assert.equal("config" in payload, false);
+  assert.equal("apiKey" in payload, false);
+});
+
 test("bulk config update leaves memory and disk unchanged when a new port cannot start", async () => {
   const blockedPort = await getFreePort(new Set([webPort, mockPort, 5004]));
   const blocker = createServer();

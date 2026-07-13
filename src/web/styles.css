@@ -129,6 +129,7 @@ pre,
 .topbar-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 20px;
 }
 
@@ -149,6 +150,49 @@ pre,
   color: var(--ink);
   font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   overflow-wrap: anywhere;
+}
+
+.connection-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  color: var(--muted-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.connection-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.connection-status-connected {
+  color: var(--ok);
+}
+
+.connection-status-reconnecting {
+  color: var(--warn);
+}
+
+.connection-status-disconnected {
+  color: var(--bad);
+}
+
+.connection-status-reconnecting .connection-status-dot {
+  animation: connection-status-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes connection-status-pulse {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
 }
 
 /* ===== 全局设置区 ===== */
@@ -771,6 +815,7 @@ button:focus-visible {
 
   .topbar-meta {
     flex-direction: column;
+    align-items: flex-start;
     gap: 8px;
   }
 

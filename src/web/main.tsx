@@ -5,17 +5,21 @@ import {
   addPort as addPortRequest,
   clearRequestLogs,
   fetchConfig,
+  fetchHealth,
   fetchRequestLogs,
   patchApiKey,
   patchPortMode,
   removePort as removePortRequest,
 } from "./api";
+import { ConnectionStatus } from "./components/ConnectionStatus";
 import { PortCard } from "./components/PortCard";
 import { RequestLog } from "./components/RequestLog";
 import {
+  advanceConnectionState,
   createSingleFlightGuard,
   runPortModeUpdate,
   shouldPollLogs,
+  type ConnectionSnapshot,
 } from "./ui-model";
 import "./styles.css";
 
@@ -50,6 +54,10 @@ function App() {
     "info" | "success" | "error"
   >("info");
   const [loadError, setLoadError] = useState("");
+  const [connection, setConnection] = useState<ConnectionSnapshot>({
+    state: "checking",
+    failures: 0,
+  });
 
   function showNotice(
     message: string,
@@ -70,6 +78,40 @@ function App() {
     load().catch(() =>
       setLoadError("读取配置失败，请确认控制台服务正在运行。")
     );
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    let timer: number | undefined;
+    let activeRequest: AbortController | null = null;
+
+    const probe = async () => {
+      const controller = new AbortController();
+      activeRequest = controller;
+      let heartbeatOk = false;
+
+      try {
+        const health = await fetchHealth("/api/health", controller.signal);
+        heartbeatOk = health.ok;
+      } catch {
+        heartbeatOk = false;
+      } finally {
+        if (activeRequest === controller) activeRequest = null;
+        if (disposed) return;
+
+        setConnection((current) =>
+          advanceConnectionState(current, heartbeatOk)
+        );
+        timer = window.setTimeout(() => void probe(), 2_000);
+      }
+    };
+
+    void probe();
+    return () => {
+      disposed = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      activeRequest?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -304,6 +346,7 @@ function App() {
             <span className="meta-label">模拟端口</span>
             <span className="meta-value">{portCount} / {config.maxPorts}</span>
           </div>
+          <ConnectionStatus state={connection.state} />
         </div>
       </header>
 
