@@ -5,3 +5,4 @@ mock-api.pid
 _codex_screenshots/
 .agents/
 *.log
+PRODUCT.md
