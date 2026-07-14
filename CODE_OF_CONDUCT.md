@@ -18,4 +18,4 @@
 
 维护者可以编辑、删除或拒绝违反本准则的 Issue、评论、提交和 Pull Request，并可限制相关账号继续参与。
 
-需要私密报告行为问题时，请使用仓库的 [私密报告入口](https://github.com/ccw-HE/mock-openai-response-tool/security/advisories/new)，并在标题中注明“行为准则”。
+需要私密报告行为问题时，请使用仓库的 [私密报告入口](https://github.com/ccw-HE/mock-api-response-lab/security/advisories/new)，并在标题中注明“行为准则”。

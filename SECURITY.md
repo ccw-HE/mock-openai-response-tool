@@ -6,7 +6,7 @@
 
 ## 报告漏洞
 
-请使用仓库的 [GitHub 私密漏洞报告](https://github.com/ccw-HE/mock-openai-response-tool/security/advisories/new) 提交漏洞。
+请使用仓库的 [GitHub 私密漏洞报告](https://github.com/ccw-HE/mock-api-response-lab/security/advisories/new) 提交漏洞。
 
 报告中请包含：
 

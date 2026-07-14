@@ -1,8 +1,8 @@
 # 模拟 API 响应控制台
 
-[![CI](https://github.com/ccw-HE/mock-openai-response-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/ccw-HE/mock-openai-response-tool/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/ccw-HE/mock-openai-response-tool)](https://github.com/ccw-HE/mock-openai-response-tool/releases)
-[![License](https://img.shields.io/github/license/ccw-HE/mock-openai-response-tool)](LICENSE)
+[![CI](https://github.com/ccw-HE/mock-api-response-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/ccw-HE/mock-api-response-lab/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ccw-HE/mock-api-response-lab)](https://github.com/ccw-HE/mock-api-response-lab/releases)
+[![License](https://img.shields.io/github/license/ccw-HE/mock-api-response-lab)](LICENSE)
 
 这是一个本地运行的轻量模拟工具，用来稳定模拟 OpenAI Chat API 返回结果。它会启动一个网页控制台和多个相互独立的模拟端口。
 
