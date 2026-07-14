@@ -1,4 +1,4 @@
-# 模拟接口响应控制台
+# 模拟 API 响应控制台
 
 [![CI](https://github.com/ccw-HE/mock-openai-response-tool/actions/workflows/ci.yml/badge.svg)](https://github.com/ccw-HE/mock-openai-response-tool/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ccw-HE/mock-openai-response-tool)](https://github.com/ccw-HE/mock-openai-response-tool/releases)
